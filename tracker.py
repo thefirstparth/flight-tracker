@@ -909,6 +909,14 @@ def _due(key: tuple, searches: dict, now_dt: datetime, every_minutes: float, for
     return age >= max(60.0, every_minutes * 60 - 300)
 
 
+def _note_run(state: dict, now_dt: datetime, outcome: str) -> None:
+    """Keep the last 24 hours of runs (time, checker, outcome) so /health can show
+    whether checks are really happening and how often Google answers."""
+    runs = [r for r in state.get("runs", []) if (now_dt - datetime.fromisoformat(r[0])).total_seconds() < 86400]
+    runs.append([now_dt.isoformat(), CHECKER, outcome])
+    state["runs"] = runs
+
+
 def check(config: Path, store, *, summary: bool = False, force: bool = False, dry_run: bool = False,
           budget: float = RUN_BUDGET_SECONDS, dashboard_out: Path | None = None) -> dict:
     """Check the watches that are due, update the store, send alerts.
@@ -929,6 +937,9 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         log(f"Google refused {CHECKER} recently ({mine.get('last_problem', 'no answer')}); "
             f"pausing until {pause_until[11:16]} IST. Nothing searched this run.")
         report["paused"] = True
+        if not dry_run:
+            _note_run(state, now_dt, "paused")
+            store.save_state(state)
         return report
 
     active = [w for w in watches if w.last_date >= now_dt.date().isoformat()]
@@ -998,6 +1009,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             break
     report["checked"] = len(results)
     report["answered"] = sum(1 for v in results.values() if v is not None)
+    _note_run(state, now_dt, "answered" if report["answered"] else "refused" if results else "nothing due")
     state["window_prices"] = dict(_window_prices)
     if results:
         if report["answered"]:

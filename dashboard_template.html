@@ -288,6 +288,7 @@ function statusLine() {
     return [true, `Google isn't answering · prices from ${since ? ago(since) : "earlier"}` +
       (next && next > Date.now() ? ` · next try ${fTime.format(new Date(next))}` : " · retrying")];
   }
+  if (D.web && !navigator.onLine) return [true, `Offline · showing prices from ${last ? ago(last) : "earlier"}`];
   if (!last) return [false, "Waiting for the first price check"];
   const stale = Date.now() - last > 3 * (D.check_every_minutes || 30) * MIN;
   return [stale, stale ? `Prices from ${ago(last)} · checks seem to have stopped` : `Prices checked ${ago(last)}`];
@@ -536,6 +537,18 @@ window.addEventListener("hashchange", () => {
 });
 render();
 setInterval(refreshStatus, MIN);
+// The page carries the prices it was loaded with: reload it when you come back
+// to it (or every 5 minutes while it is open), so it never shows old prices as
+// if nothing was being checked.
+if (D.web) {
+  const old = () => Date.now() - (t(D.generated_at) || 0) > 5 * MIN;
+  const busy = () => document.querySelector(".spin, .menu[open]") || document.activeElement?.closest?.(".chart");
+  const fresh = () => { if (document.visibilityState === "visible" && navigator.onLine && old() && !busy()) location.reload(); };
+  document.addEventListener("visibilitychange", fresh);
+  window.addEventListener("pageshow", e => { if (e.persisted) fresh(); });
+  window.addEventListener("online", fresh);
+  setInterval(fresh, 5 * MIN);
+}
 if (D.web && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});  // installable app + offline copy
 }

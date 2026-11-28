@@ -284,7 +284,9 @@ def handle(method: str, raw_path: str, headers: dict, body: bytes) -> Response:
                                  "updated_at": state.get("updated_at"), "failed_runs": state.get("failed_runs", 0),
                                  "google": {k: (state.get("google") or {}).get(k) for k in
                                             ("last_answer_at", "answered_by", "refused_runs", "pause_until", "last_problem",
-                                                      "checkers")}})
+                                                      "checkers")},
+                                 "last_24h": {k: sum(1 for r in state.get("runs", []) if r[2] == k)
+                                              for k in ("answered", "refused", "paused", "nothing due")}})
         except Exception as e:
             return as_json(500, {"ok": False, "error": type(e).__name__})
 
