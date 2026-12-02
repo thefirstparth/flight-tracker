@@ -217,6 +217,8 @@ const CITY = {SIN: "Singapore", HKT: "Phuket", BLR: "Bengaluru", DEL: "Delhi", B
   HYD: "Hyderabad", CCU: "Kolkata", IXD: "Prayagraj", LKO: "Lucknow", KNU: "Kanpur", GOI: "Goa", GOX: "Goa", VNS: "Varanasi", DXB: "Dubai", BKK: "Bangkok", KUL: "Kuala Lumpur", DPS: "Bali"};
 const city = c => CITY[c] || c;
 const code = f => f.split(" ")[0];
+// A trip's title: its trip name (so both legs of "Lucknow" read Lucknow), else the destination city.
+const title = w => w.trip && !/^[A-Z]{3}\b/.test(w.trip) ? w.trip : city(w.to);
 const WORD = {book: ["w-book", "Book now"], fair: ["w-fair", "Fair"], wait: ["w-wait", "Wait"]};
 const PILL = {book: "p-book", fair: "p-fair", wait: "p-wait"};
 
@@ -326,7 +328,7 @@ function listView() {
     return h("a", {class: "row", href: "#/trip/" + encodeURIComponent(w.id)},
       h("div", null,
         h("div", {class: "route"}, routeText(w)),
-        h("div", {class: "city"}, city(w.to), w.who ? h("span", {class: "tag"}, w.who) : null),
+        h("div", {class: "city"}, title(w), w.who ? h("span", {class: "tag"}, w.who) : null),
         h("div", {class: "when"}, `${whenText(w)} · `, h("span", {style: "white-space:nowrap"}, daysText(daysUntil(w.depart))))),
       h("div", {class: "right"},
         h("div", {class: "price num"}, st.last != null ? inr(st.last) : "—"),
@@ -512,7 +514,7 @@ function tripView(w) {
     h("a", {class: "back", href: "#"}, icon(I_CHEV_L), "All flights"),
     h("div", {class: "trip-head"},
       h("div", {class: "route"}, routeText(w), w.who ? h("span", {class: "tag"}, w.who) : null),
-      h("h1", {tabindex: "-1"}, city(w.to)),
+      h("h1", {tabindex: "-1"}, title(w)),
       h("div", {class: "when"}, `${whenText(w)} · ${daysText(daysUntil(w.depart))}`)),
     h("section", {class: "panel"}, pricePanel(w, state.which[w.id] || "cheapest")),
     historyChart(w),
@@ -526,7 +528,7 @@ function render(switched) {
   if (chartObserver) { chartObserver.disconnect(); chartObserver = null; }
   const y = window.scrollY, w = current();
   document.getElementById("app").replaceChildren(w ? tripView(w) : listView());
-  document.title = w ? `${city(w.to)} · Flight Prices` : "Flight Prices";
+  document.title = w ? `${title(w)} · Flight Prices` : "Flight Prices";
   if (switched) {  // switching flights keeps your place and focus
     window.scrollTo(0, y);
     const b = document.querySelector(`.seg button[data-k="${switched}"]`); if (b) b.focus();
