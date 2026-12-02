@@ -226,7 +226,7 @@ class CheckLoop(unittest.TestCase):
         loads = []
 
         def counted(origin, destination, start, end, days, settings):
-            loads.append((origin, start, days))
+            loads.append((origin, destination, start, days))
             return fake_grid(origin, destination, start, end, days, settings)
         _, watches = tracker.load_config(CONFIG)
         settings = dict(tracker.DEFAULT_SETTINGS)

@@ -109,3 +109,46 @@ return = "2027-10-31"        # Sun 31 Oct ...
 return_until = "2027-11-01"  # ... or Mon 1 Nov
 quiet_until = "2027-02-01"   # no Telegram alerts before 1 Feb 2027
 check_every_hours = 6        # 10 date pairs = 10+ Google pages a check: go easy
+
+# Long weekend Fri 22 - Tue 26 Jan 2027: other options, for you and your wife
+# (priced for one passenger). Checked hourly to keep the load on Google low.
+
+[[watch]]
+name = "Bengaluru - Lucknow, cheapest direct"
+who = "You & wife"
+trip = "Lucknow"
+from = "BLR"
+to = "LKO"
+depart = "2027-01-22"
+check_every_hours = 1
+
+[[watch]]
+name = "Bengaluru - Kanpur, IndiGo 6E 6035"
+who = "You & wife"
+trip = "Kanpur"
+from = "BLR"
+to = "KNU"
+depart = "2027-01-22"
+flights = ["6E 6035"]
+check_every_hours = 1
+
+[[watch]]
+name = "Bengaluru - Prayagraj, cheapest direct"
+who = "You & wife"
+trip = "Prayagraj"
+from = "BLR"
+to = "IXD"
+depart = "2027-01-22"
+check_every_hours = 1
+
+[[watch]]
+name = "Bengaluru - Bangkok, IndiGo 6E 1213 / 6E 1214"
+who = "You & wife"
+trip = "Bangkok"
+from = "BLR"
+to = "BKK"
+depart = "2027-01-22"
+return = "2027-01-26"
+flights = ["6E 1213", "6E 1214"]
+check_every_hours = 1
+

@@ -72,7 +72,7 @@ h1:focus { outline: none; }
 .row .price { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
 .row .chev { color: var(--ink-3); }
 .row .chev svg { width: 16px; height: 16px; display: block; }
-.tag { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--navy-wash); color: var(--navy); letter-spacing: 0; }
+.tag { white-space: nowrap; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--navy-wash); color: var(--navy); letter-spacing: 0; }
 .word { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 650; margin-top: 4px; white-space: nowrap; }
 .word::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .w-book { color: var(--down); } .w-fair { color: var(--amber); } .w-wait { color: var(--up); } .w-none { color: var(--ink-3); }
@@ -214,7 +214,7 @@ const AIR = Object.assign({}, D.airlines || {}, {"6E": "IndiGo", QP: "Akasa Air"
 const LOGO = {"6E": "#1b2a8a", QP: "#e8541a", IX: "#c8441a", AI: "#a8121b", SQ: "#1c2d5a", TR: "#b38900",
   SG: "#c8102e", UK: "#5b2a5e", TG: "#5a2d82", FD: "#d71920", EK: "#c60c30"};
 const CITY = {SIN: "Singapore", HKT: "Phuket", BLR: "Bengaluru", DEL: "Delhi", BOM: "Mumbai", MAA: "Chennai",
-  HYD: "Hyderabad", CCU: "Kolkata", IXD: "Prayagraj", LKO: "Lucknow", VNS: "Varanasi", DXB: "Dubai", BKK: "Bangkok", KUL: "Kuala Lumpur", DPS: "Bali"};
+  HYD: "Hyderabad", CCU: "Kolkata", IXD: "Prayagraj", LKO: "Lucknow", KNU: "Kanpur", GOI: "Goa", GOX: "Goa", VNS: "Varanasi", DXB: "Dubai", BKK: "Bangkok", KUL: "Kuala Lumpur", DPS: "Bali"};
 const city = c => CITY[c] || c;
 const code = f => f.split(" ")[0];
 const WORD = {book: ["w-book", "Book now"], fair: ["w-fair", "Fair"], wait: ["w-wait", "Wait"]};
