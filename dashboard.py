@@ -49,7 +49,9 @@ def collect(config: Path, store) -> dict:
         store = FileStore(Path(store))
     settings, watches = tracker.load_config(config)
     state = store.load_state()
-    history = store.load_history([w.id for w in watches]) if store.kind == "redis" else store.load_history()
+    combos = settings.get("combos", [])
+    history = store.load_history([w.id for w in watches] + [c.id for c in combos]) \
+        if store.kind == "redis" else store.load_history()
     events = store.load_events()
     latest = store.load_latest()
 
@@ -75,7 +77,7 @@ def collect(config: Path, store) -> dict:
         # at least ₹100 (smaller moves are mostly exchange-rate noise).
         prev = next((pr for pr in reversed(prices[:-1]) if abs(pr - prices[-1]) >= 100), None) if prices else None
         out_watches.append({
-            "id": w.id, "name": w.name, "trip": w.trip, "who": w.who,
+            "id": w.id, "name": w.name, "trip": w.trip, "who": w.who, "in_combo": w.combo,
             "from": w.origin, "to": w.destination, "depart": w.depart, "return": w.ret,
             "depart_until": w.depart_until, "trip_days": w.trip_days,
             "return_until": w.return_until, "quiet_until": w.quiet_until,
@@ -102,7 +104,40 @@ def collect(config: Path, store) -> dict:
         t["end"] = max(t["end"], end)
         t["watches"].append(w.id)
 
-    known = {w.id for w in watches}
+    # Combined trips: one entry with the total, the cheapest legs, and every option.
+    by_id = {e["id"]: e for e in out_watches}
+    for c in combos:
+        st = state.get("watches", {}).get(c.id, {})
+
+        def option(w):
+            e = by_id[w.id]
+            ok = e["state"].get("last") is not None and not e["state"].get("misses")
+            cur = e["current"] or {}
+            return {"id": w.id, "from": w.origin, "to": w.destination, "date": w.depart,
+                    "price": e["state"]["last"] if ok else None, "flights": e["state"].get("last_flights") or [],
+                    "legs": cur.get("legs") or [], "link": e["link"], "rule": e["time_rule"],
+                    "checked_at": e["checked_at"]}
+        outs = sorted((option(w) for w in c.outs), key=lambda o: (o["price"] is None, o["price"] or 0))
+        backs = sorted((option(w) for w in c.backs), key=lambda o: (o["price"] is None, o["price"] or 0))
+        best_out, best_back = outs[0], backs[0]
+        total = best_out["price"] + best_back["price"] if best_out["price"] and best_back["price"] else None
+        points = _compress(sorted(by_watch.get(c.id, []), key=lambda r: r["checked_at"]))
+        checked = [o["checked_at"] for o in outs + backs if o["checked_at"]]
+        out_watches.append({
+            "id": c.id, "name": c.name, "trip": c.name, "who": c.who, "combo": {"out": outs, "back": backs},
+            "from": c.outs[0].origin, "to": "/".join(dict.fromkeys(w.destination for w in c.outs)),
+            "depart": min(w.depart for w in c.outs), "return": max(w.depart for w in c.backs),
+            "target": c.target, "quiet_until": c.quiet_until, "flights": None, "time_rule": "",
+            "state": {**{k: st.get(k) for k in ("low", "low_at", "high", "first", "first_at")},
+                      "last": total, "misses": 0 if total else (1 if checked else None)},
+            "points": points, "previous_price": None,
+            "current": {"price": total, "flights": best_out["flights"] + best_back["flights"],
+                        "legs": best_out["legs"] + best_back["legs"]} if total else None,
+            "choices": [], "checked_at": max(checked) if checked else None,
+            "link": best_out["link"], "insights": None, "google": None, "advice": None,
+        })
+
+    known = {w.id for w in watches} | {c.id for c in combos}
     return {
         "generated_at": datetime.now(tracker.IST).replace(microsecond=0).isoformat(),
         "updated_at": state.get("updated_at"),

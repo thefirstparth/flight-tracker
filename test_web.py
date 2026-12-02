@@ -211,6 +211,30 @@ class CheckLoop(unittest.TestCase):
         self.assertNotIn("pause_until", g["checkers"][tracker.CHECKER])
         self.assertTrue(g["last_answer_at"])
 
+    def test_combined_trip_total_and_alerts(self):
+        prices = {"LKO": 6521, "KNU": 9253, "IXD": 9988}
+
+        def legs(key, settings, needed, **kw):
+            origin, dest, depart, ret = key
+            if (origin, dest) == ("BLR", "IXD") and ".." in depart:
+                tracker._answered_empty.add(key)  # Diwali dates: not on sale yet
+                return None
+            code = dest if origin == "BLR" else origin
+            if depart in ("2027-01-22", "2027-01-26") and code in prices and not ret:
+                price = prices[code] if origin == "BLR" else prices[code] - 400
+                return [tracker.Option(price, ("6E 1",), ("t",))]
+            return fake_options(key, settings, needed)
+        with mock.patch.object(tracker, "fetch_options", side_effect=legs):
+            tracker.check(CONFIG, self.store, force=True)
+            prices["LKO"] = 5000  # the Lucknow fare drops: one alert, about the total
+            self.send.reset_mock()
+            tracker.check(CONFIG, self.store, force=True)
+        st = self.store.load_state()["watches"]["combo-home"]
+        self.assertEqual(st["last"], 5000 + 4600)  # cheapest out (Lucknow) + cheapest back (Lucknow, 400 less)
+        text = self.send.call_args[0][0]
+        self.assertIn("Home", text)
+        self.assertNotIn("Bengaluru - Lucknow", text)  # the flight itself sends nothing
+
     def test_not_on_sale_is_not_google_refusing(self):
         def not_on_sale(key, settings, needed, **kw):
             tracker._answered_empty.add(key)  # what a window search does when no dates are on sale

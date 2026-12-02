@@ -172,6 +172,10 @@ class Watch:
     out_arrive: tuple[str, str] | None = None
     back_depart: tuple[str, str] | None = None
     back_arrive: tuple[str, str] | None = None
+    # Part of a combined trip ([[combo]]): "out" or "back". Such a watch sends no
+    # alerts of its own; the combined trip does, on its total.
+    combo: str = ""
+    leg: str = ""
 
     @property
     def flexible(self) -> bool:
@@ -323,9 +327,70 @@ def load_config(path: Path) -> tuple[dict, list[Watch]]:
                 windows[field_name] = (f"{m[1]}:{m[2]}", f"{m[3]}:{m[4]}")
                 if field_name.startswith("back") and not ret:
                     raise ConfigError(f"watch {name!r}: {field_name} needs a return date")
+        combo, leg = str(w.get("combo") or ""), str(w.get("leg") or "")
+        if combo and leg not in ("out", "back"):
+            raise ConfigError(f"watch {name!r}: a combo watch needs leg = \"out\" or \"back\"")
         watches.append(Watch(wid, name, origin, destination, depart, ret, flights, target, trip,
-                             until, trip_days, str(w.get("who") or ""), ret_until, quiet, every, **windows))
+                             until, trip_days, str(w.get("who") or ""), ret_until, quiet, every, **windows,
+                             combo=combo, leg=leg))
+    combos = []
+    for c in raw.get("combo", []):
+        cname = str(c.get("name") or "")
+        legs = [w for w in watches if w.combo == cname]
+        outs, backs = [w for w in legs if w.leg == "out"], [w for w in legs if w.leg == "back"]
+        if not cname or not outs or not backs:
+            raise ConfigError(f"combo {cname!r} needs a name and watches with combo = {cname!r}, leg out and back")
+        combos.append(Combo("combo-" + slugify(cname), cname, str(c.get("who") or ""),
+                            float(c["target"]) if c.get("target") else None,
+                            _date_text(c["quiet_until"], "quiet_until", cname) if c.get("quiet_until") else None,
+                            tuple(outs), tuple(backs)))
+    for w in watches:
+        if w.combo and w.combo not in {c.name for c in combos}:
+            raise ConfigError(f"watch {w.name!r}: no [[combo]] named {w.combo!r}")
+    settings["combos"] = combos
     return settings, watches
+
+
+@dataclass(frozen=True)
+class Combo:
+    """A trip made of separate one-way tickets: the cheapest way there (any of
+    the "out" watches) plus the cheapest way back (any of the "back" watches)."""
+    id: str
+    name: str
+    who: str
+    target: float | None
+    quiet_until: str | None
+    outs: tuple
+    backs: tuple
+
+
+def combo_best(combo: Combo, wstate: dict):
+    """(total, out watch, back watch) from the legs' latest prices, or None."""
+    def best(legs):
+        priced = [(wstate[w.id]["last"], w) for w in legs
+                  if (wstate.get(w.id) or {}).get("last") is not None and not wstate[w.id].get("misses")]
+        return min(priced, key=lambda x: x[0]) if priced else None
+    out, back = best(combo.outs), best(combo.backs)
+    if not out or not back:
+        return None
+    return out[0] + back[0], out[1], back[1]
+
+
+def combo_message(kind: str, info: dict, c: Combo, st: dict, out_w: Watch, back_w: Watch, wstate: dict) -> str:
+    price = st["last"]
+    head = {"drop": "🔻 PRICE DROP", "rise": "🔺 RISING FAST", "target": "🎯 TARGET REACHED"}.get(kind)
+    if not head:
+        return ""
+    lines = [f"{head}: {c.name}{' · ' + c.who if c.who else ''}"]
+    if "ref" in info:
+        diff = price - info["ref"]
+        lines.append(f"{inr(price)} there and back, {'down' if diff < 0 else 'up'} {inr(abs(diff))} from {inr(info['ref'])}")
+    else:
+        lines.append(f"{inr(price)} there and back (your target {inr(c.target)})")
+    for label, w in (("Out", out_w), ("Back", back_w)):
+        ws = wstate[w.id]
+        lines.append(f"{label}: {w.origin} → {w.destination} {' / '.join(ws.get('last_flights') or [])} · {inr(ws['last'])}")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -1136,7 +1201,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             "status": "ok" if option else "not_found"})
         shown = f"{inr(option.price)}  {describe_flights(option.flights, option.times)}" if option else "NOT FOUND"
         log(f"{w.name}\n    {shown}")
-        quiet = bool(w.quiet_until) and now_dt.date().isoformat() < w.quiet_until
+        quiet = bool(w.combo) or (bool(w.quiet_until) and now_dt.date().isoformat() < w.quiet_until)
         for kind, info in events:
             event_rows.append({
                 "checked_at": now, "watch_id": w.id, "kind": kind,
@@ -1148,11 +1213,34 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
                                     f"{describe_flights(option.flights, option.times)}\n{google_link(w, option)}")
                 continue
             if quiet:
-                log(f"    (no alert: '{kind}' is quiet until {w.quiet_until})")
+                log(f"    (no alert: '{kind}' " + (f"goes to combo {w.combo!r})" if w.combo else f"is quiet until {w.quiet_until})"))
                 continue
             messages.append(kind + ":" + event_message(kind, info, w, st, option))
 
-    known = {w.id for w in watches}
+    checked_ids = {w.id for w in active if w.search_key in results}
+    for c in settings["combos"]:
+        if not checked_ids & {w.id for w in c.outs + c.backs}:
+            continue  # none of its flights were checked this run
+        best = combo_best(c, wstate)
+        if best is None:
+            continue
+        total, out_w, back_w = best
+        flights = tuple((wstate[out_w.id].get("last_flights") or []) + (wstate[back_w.id].get("last_flights") or []))
+        st, events = evaluate(wstate.get(c.id), total, flights, c.target, settings, now)
+        wstate[c.id] = {**st, "out": out_w.id, "back": back_w.id}
+        history_rows.append({"checked_at": now, "watch_id": c.id, "price": f"{total:.0f}",
+                             "flights": " / ".join(flights), "status": "ok"})
+        log(f"{c.name} (combined)\n    {inr(total)}  out {out_w.destination} {inr(wstate[out_w.id]['last'])}"
+            f" + back from {back_w.origin} {inr(wstate[back_w.id]['last'])}")
+        quiet = bool(c.quiet_until) and now_dt.date().isoformat() < c.quiet_until
+        for kind, info in events:
+            event_rows.append({"checked_at": now, "watch_id": c.id, "kind": kind, "price": f"{total:.0f}",
+                               "reference": f"{info['ref']:.0f}" if "ref" in info else ""})
+            text = combo_message(kind, info, c, wstate[c.id], out_w, back_w, wstate)
+            if text and not quiet:
+                messages.append(kind + ":" + text)
+
+    known = {w.id for w in watches} | {c.id for c in settings["combos"]}
     for wid in [k for k in wstate if k not in known]:
         del wstate[wid]  # watch removed from watches.toml
 

@@ -121,6 +121,17 @@ h1:focus { outline: none; }
 .book { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: 16px;
   background: var(--navy); color: #fff; font-weight: 700; font-size: 17px; }
 .book:hover { background: #18304f; }
+.book-wrap.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.book-wrap.two .book { font-size: 15px; }
+.opt-h { margin: 20px 0 4px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
+.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 0;
+  border-top: 1px solid var(--line); }
+.opt-city { font-weight: 650; }
+.opt-city small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.opt-flight { font-family: var(--mono); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.opt-price { font-weight: 700; text-align: right; min-width: 72px; color: var(--ink-2); }
+.opt.best .opt-price { color: var(--down); }
+.opt.best .opt-city::after { content: " · cheapest"; font-weight: 600; color: var(--down); font-size: 13px; }
 
 .section h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .section .lead { margin: 4px 0 0; color: var(--ink-2); font-size: 15px; }
@@ -320,10 +331,12 @@ function actions() {
 }
 function listView() {
   const [warn, text] = statusLine();
-  const ws = [...(D.watches || [])].sort((a, b) => a.depart < b.depart ? -1 : a.depart > b.depart ? 1 : 0);
+  const ws = [...(D.watches || [])].filter(w => !w.in_combo)  // a combined trip's flights show inside it
+    .sort((a, b) => a.depart < b.depart ? -1 : a.depart > b.depart ? 1 : 0);
   const rows = ws.map(w => {
     const st = w.state || {}, a = w.advice;
     const [cls, word] = notOnSale(w) ? ["w-none", "Not on sale yet"] : st.misses ? ["w-wait", "Not found"]
+      : w.combo && st.last != null ? ["w-none", comboVia(w)]
       : a ? WORD[a.verdict] : ["w-none", st.last == null ? "Checking…" : ""];
     return h("a", {class: "row", href: "#/trip/" + encodeURIComponent(w.id)},
       h("div", null,
@@ -449,8 +462,9 @@ function historyChart(w) {
   };
   chartObserver = new ResizeObserver(draw);
   chartObserver.observe(wrap);
-  return h("section", {class: "panel pad section"}, h("h2", null, "Price over the last 60 days"),
-    h("p", {class: "lead"}, g ? "Cheapest direct round trip for your dates, on any airline." : "Your tracked flights, since tracking began."), wrap);
+  return h("section", {class: "panel pad section"}, h("h2", null, g ? "Price over the last 60 days" : "Price since tracking began"),
+    h("p", {class: "lead"}, g ? "Cheapest direct round trip for your dates, on any airline."
+      : w.combo ? "The total there and back, at each check." : "Your tracked flights, at each check."), wrap);
 }
 
 function otherWeeks(w) {
@@ -509,6 +523,39 @@ function nearbyTable(w, ins) {
       cols.map(r => h("th", {scope: "col"}, r ? fWDM.format(dOnly(r)) : "Price")))),
     h("tbody", null, deps.map(d => h("tr", null, h("th", {scope: "row"}, fWDM.format(dOnly(d))), cols.map(r => cell(d, r))))));
 }
+// ---------------- combined trips: cheapest way there + cheapest way back ----------------
+function comboVia(w) {
+  const o = w.combo.out[0], b = w.combo.back[0];
+  return o.to === b.from ? `via ${city(o.to)}` : `${city(o.to)} → ${city(b.from)}`;
+}
+function comboPanel(w) {
+  const c = w.combo, out = c.out[0], back = c.back[0], st = w.state || {};
+  const checked = w.checked_at || D.updated_at;
+  const block = h("div", {class: "pad price-block"}, ...[
+    h("div", {class: "big num"}, st.last != null ? inr(st.last) : "—"),
+    h("div", {class: "sub"}, `There and back · cheapest way each way${checked ? " · checked " + ago(t(checked)) : ""}`),
+    st.last != null
+      ? h("p", {class: "reason"}, `Going to ${city(out.to)} ${inr(out.price)} + coming back from ${city(back.from)} ${inr(back.price)} (separate tickets).`)
+      : h("p", {class: "reason"}, "Waiting for prices both ways."),
+  ]);
+  const book = (o, label) => h("a", {class: "book", href: o.link, target: "_blank", rel: "noopener noreferrer"},
+    label, h("span", {class: "sr"}, " (opens in a new tab)"));
+  return [block, board(w.current), h("div", {class: "book-wrap two"}, book(out, "Book going"), book(back, "Book coming back"))];
+}
+function comboOptions(w) {
+  const list = (label, date, opts, dir) => {
+    const best = opts[0] && opts[0].price != null ? opts[0] : null;
+    return [h("h3", {class: "opt-h"}, `${label} · ${fWDM.format(dOnly(date))}`),
+      opts.map(o => h("div", {class: "opt" + (o === best ? " best" : "")},
+        h("span", {class: "opt-city"}, city(dir === "out" ? o.to : o.from), o.rule ? h("small", null, o.rule) : null),
+        h("span", {class: "opt-flight"}, o.flights.join(" / ") || "—"),
+        h("span", {class: "opt-price num"}, o.price == null ? "—" : o === best ? inr(o.price) : `+${inr(o.price - best.price)}`)))];
+  };
+  return h("section", {class: "panel pad section"}, h("h2", null, "Every way there and back"),
+    h("p", {class: "lead"}, "The cheapest each way makes the total; the others show how much more they cost."),
+    list("Going", w.combo.out[0].date, w.combo.out, "out"), list("Coming back", w.combo.back[0].date, w.combo.back, "back"));
+}
+
 function tripView(w) {
   return h("div", {class: "view"},
     h("a", {class: "back", href: "#"}, icon(I_CHEV_L), "All flights"),
@@ -516,7 +563,8 @@ function tripView(w) {
       h("div", {class: "route"}, routeText(w), w.who ? h("span", {class: "tag"}, w.who) : null),
       h("h1", {tabindex: "-1"}, title(w)),
       h("div", {class: "when"}, `${whenText(w)} · ${daysText(daysUntil(w.depart))}`)),
-    h("section", {class: "panel"}, pricePanel(w, state.which[w.id] || "cheapest")),
+    h("section", {class: "panel"}, w.combo ? comboPanel(w) : pricePanel(w, state.which[w.id] || "cheapest")),
+    w.combo ? comboOptions(w) : null,
     historyChart(w),
     otherWeeks(w));
 }

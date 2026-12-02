@@ -22,7 +22,8 @@ class Dashboard(unittest.TestCase):
         self.assertIsNone(re.search(r'<(script|link|img|iframe)[^>]+(src|href)="https?:', html))
         data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1))
         self.assertTrue(data["demo"])
-        self.assertEqual(len(data["watches"]), len(tracker.load_config(CONFIG)[1]))
+        settings, watches = tracker.load_config(CONFIG)
+        self.assertEqual(len(data["watches"]), len(watches) + len(settings["combos"]))  # combined trips too
 
     def test_demo_cheapest_is_never_above_exact_flights(self):
         data = dashboard.demo_data(CONFIG)

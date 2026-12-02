@@ -27,6 +27,7 @@
 # Optional per watch:
 #   quiet_until       = "YYYY-MM-DD": tracked and shown, but no Telegram alerts before this day
 #   check_every_hours = how often to check this watch (default: check_every_minutes)
+#   combo = "Name", leg = "out" | "back": part of a combined trip (see [[combo]] at the end)
 #   out_depart, out_arrive, back_depart, back_arrive = "HH:MM-HH:MM" (local airport time):
 #       only flights leaving / landing inside these windows count, e.g. out_arrive = "07:00-16:00"
 #
@@ -117,6 +118,8 @@ check_every_hours = 6        # 10 date pairs = 10+ Google pages a check: go easy
 
 [[watch]]
 name = "Bengaluru - Lucknow, cheapest direct landing 07:00-16:00"
+combo = "Home"
+leg = "out"
 who = "You & wife"
 trip = "Lucknow"
 from = "BLR"
@@ -127,6 +130,8 @@ check_every_hours = 1
 
 [[watch]]
 name = "Bengaluru - Kanpur, IndiGo 6E 6035"
+combo = "Home"
+leg = "out"
 who = "You & wife"
 trip = "Kanpur"
 from = "BLR"
@@ -137,6 +142,8 @@ check_every_hours = 1
 
 [[watch]]
 name = "Bengaluru - Prayagraj, cheapest direct"
+combo = "Home"
+leg = "out"
 who = "You & wife"
 trip = "Prayagraj"
 from = "BLR"
@@ -160,6 +167,8 @@ check_every_hours = 1
 
 [[watch]]
 name = "Lucknow - Bengaluru, cheapest direct leaving 15:00-18:00"
+combo = "Home"
+leg = "back"
 who = "You & wife"
 trip = "Lucknow"
 from = "LKO"
@@ -170,10 +179,20 @@ check_every_hours = 1
 
 [[watch]]
 name = "Prayagraj - Bengaluru, cheapest direct"
+combo = "Home"
+leg = "back"
 who = "You & wife"
 trip = "Prayagraj"
 from = "IXD"
 to = "BLR"
 depart = "2027-01-26"
 check_every_hours = 1
+
+# Home for the long weekend: the cheapest way there (Kanpur, Lucknow or
+# Prayagraj on Fri 22 Jan) plus the cheapest way back (Lucknow or Prayagraj on
+# Tue 26 Jan), as separate one-way tickets. The dashboard shows one row with the
+# total, and Telegram alerts are about that total (not each flight).
+[[combo]]
+name = "Home"
+who = "You & wife"
 
