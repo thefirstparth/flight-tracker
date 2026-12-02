@@ -137,6 +137,12 @@ h1:focus { outline: none; }
 .fl-code small { font-family: system-ui, sans-serif; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .fl-price { font-weight: 650; text-align: right; color: var(--ink-2); }
 .fl.best .fl-price { color: var(--down); }
+.fl2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px dashed var(--line); }
+.fl2:first-of-type .fl-price { color: var(--down); }
+.fl2-leg { display: grid; grid-template-columns: 40px 112px minmax(0, 1fr); gap: 6px; align-items: center; font-size: 14px; padding: 2px 0; }
+.fl2-dir { font-size: 11px; letter-spacing: 0.08em; font-weight: 700; color: var(--ink-3); }
+.fl2.mine { background: var(--navy-wash); margin: 0 -12px; padding: 10px 12px; border-radius: 12px; border-top-color: transparent; }
+.fl2 .fl-price small { display: block; font-size: 11px; font-weight: 600; color: var(--navy); }
 .opt-more .chart { margin-top: 8px; }
 .opt-city { font-weight: 650; }
 .opt-city small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
@@ -604,6 +610,32 @@ function comboOptions(w) {
     list("Going", w.combo.out[0].date, w.combo.out, "out"), list("Coming back", w.combo.back[0].date, w.combo.back, "back"));
 }
 
+// Every flight (or flight pair) that fits a trip's rules, cheapest first; the tracked one marked.
+function flightsList(w) {
+  const all = w.choices || [];
+  if (all.length < 2) return null;
+  const best = all[0].price, now = (w.current || {}).flights || [];
+  const rows = all.map(c => {
+    const legs = c.legs || [];
+    const mine = c.flights.join() === now.join();
+    return h("div", {class: "fl2" + (mine ? " mine" : "")},
+      h("div", {class: "fl2-legs"}, legs.length ? legs.map((l, i) => h("div", {class: "fl2-leg"},
+          h("span", {class: "fl2-dir"}, legs.length > 1 ? (i ? "BACK" : "OUT") : ""),
+          h("span", {class: "fl-time"}, `${hm(l.dep)} → ${hm(l.arr)}`),
+          h("span", {class: "fl-code"}, logo(l.flight), l.flight)))
+        : h("div", {class: "fl2-leg"}, c.flights.join(" / "))),
+      h("div", {class: "fl-price num"}, c.price === best ? inr(c.price) : `+${inr(c.price - best)}`,
+        mine ? h("small", null, "shown above") : null));
+  });
+  const shown = state.open["all:" + w.id] ? rows : rows.slice(0, 4);
+  const more = rows.length > 4 ? h("button", {class: "disclose", type: "button", "aria-expanded": String(!!state.open["all:" + w.id]),
+    onclick: () => { state.open["all:" + w.id] = !state.open["all:" + w.id]; render(); }},
+    state.open["all:" + w.id] ? "Show fewer" : `Show all ${rows.length}`, icon(I_CHEV_D)) : null;
+  return h("section", {class: "panel pad section"}, h("h2", null, w.return ? "Every flight pair that fits" : "Every flight that fits"),
+    h("p", {class: "lead"}, `${all.length} direct ${w.return ? "combinations" : "flights"}${w.time_rule ? " · " + w.time_rule : ""}, cheapest first.`),
+    shown, more);
+}
+
 function tripView(w) {
   return h("div", {class: "view"},
     h("a", {class: "back", href: "#"}, icon(I_CHEV_L), "All flights"),
@@ -612,7 +644,7 @@ function tripView(w) {
       h("h1", {tabindex: "-1"}, title(w)),
       h("div", {class: "when"}, `${whenText(w)} · ${daysText(daysUntil(w.depart))}`)),
     h("section", {class: "panel"}, w.combo ? comboPanel(w) : pricePanel(w, state.which[w.id] || "cheapest")),
-    w.combo ? comboOptions(w) : null,
+    w.combo ? comboOptions(w) : flightsList(w),
     historyChart(w),
     otherWeeks(w));
 }

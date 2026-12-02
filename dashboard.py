@@ -90,8 +90,8 @@ def collect(config: Path, store) -> dict:
             "previous_price": prev,
             "current": {"price": current.price, "flights": list(current.flights), "legs": list(current.legs)}
             if current else None,
-            "choices": [{"price": o.price, "flights": list(o.flights), "legs": list(o.legs)} for o in fitting[:12]]
-            if w.flights and any(f == tracker.ANY or "|" in f for f in w.flights) else [],
+            # every option that fits the watch (exact flights, "A | B", "any", time windows), cheapest first
+            "choices": [{"price": o.price, "flights": list(o.flights), "legs": list(o.legs)} for o in fitting[:12]],
             "checked_at": (state.get("searches", {}).get(w.search_id) or {}).get("checked_at"),
             "insights": (latest.get("insights") or {}).get(w.search_id),
             "google": (latest.get("google") or {}).get(w.search_id),
