@@ -122,6 +122,21 @@ def collect(config: Path, store) -> dict:
         best_out, best_back = outs[0], backs[0]
         total = best_out["price"] + best_back["price"] if best_out["price"] and best_back["price"] else None
         points = _compress(sorted(by_watch.get(c.id, []), key=lambda r: r["checked_at"]))
+        # The total's history from Google's 60 days of every leg: on each day,
+        # the cheapest way there plus the cheapest way back.
+        def daily(legs):
+            out: dict[str, float] = {}
+            for w in legs:
+                for day, price in ((by_id[w.id].get("google") or {}).get("history") or []):
+                    out[day] = min(out.get(day, price), price)
+            return out
+        going, coming = daily(c.outs), daily(c.backs)
+        days = sorted(set(going) & set(coming))
+        combo_daily = len(days) >= 2
+        if combo_daily:
+            points = [[f"{d}T12:00:00+05:30", going[d] + coming[d]] for d in days]
+            if total:
+                points.append([datetime.now(tracker.IST).replace(microsecond=0).isoformat(), total])
         checked = [o["checked_at"] for o in outs + backs if o["checked_at"]]
         out_watches.append({
             "id": c.id, "name": c.name, "trip": c.name, "who": c.who, "combo": {"out": outs, "back": backs},
@@ -130,7 +145,7 @@ def collect(config: Path, store) -> dict:
             "target": c.target, "quiet_until": c.quiet_until, "flights": None, "time_rule": "",
             "state": {**{k: st.get(k) for k in ("low", "low_at", "high", "first", "first_at")},
                       "last": total, "misses": 0 if total else (1 if checked else None)},
-            "points": points, "previous_price": None,
+            "points": points, "combo_daily": combo_daily, "previous_price": None,
             "current": {"price": total, "flights": best_out["flights"] + best_back["flights"],
                         "legs": best_out["legs"] + best_back["legs"]} if total else None,
             "choices": [], "checked_at": max(checked) if checked else None,

@@ -124,8 +124,13 @@ h1:focus { outline: none; }
 .book-wrap.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .book-wrap.two .book { font-size: 15px; }
 .opt-h { margin: 20px 0 4px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; }
-.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 0;
-  border-top: 1px solid var(--line); }
+.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 20px; gap: 12px; align-items: center; padding: 12px 0;
+  border: 0; border-top: 1px solid var(--line); background: transparent; width: 100%; min-height: 48px; text-align: left;
+  cursor: pointer; font: inherit; color: inherit; }
+.opt svg { width: 20px; height: 20px; color: var(--ink-3); transition: transform 0.2s; }
+.opt[aria-expanded="true"] svg { transform: rotate(180deg); }
+.opt-more { padding: 0 0 12px; }
+.opt-more .chart { margin-top: 8px; }
 .opt-city { font-weight: 650; }
 .opt-city small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .opt-flight { font-family: var(--mono); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
@@ -410,8 +415,8 @@ function pricePanel(w, which) {
       "Book on Google Flights", h("span", {class: "sr"}, " (opens in a new tab)")))];
 }
 
-let chartObserver = null;  // one at a time; disconnected whenever the page is rebuilt
-function historyChart(w) {
+let chartObservers = [];  // disconnected whenever the page is rebuilt
+function chartBox(w) {  // a price chart: Google's last 60 days if known, else our own checks
   const g = w.google;
   const pts = g && (g.history || []).length ? g.history.map(([d, p]) => [dOnly(d).getTime(), p])
     : (w.points || []).map(([ts, p]) => [t(ts), p]).filter(p => p[1] != null);
@@ -460,10 +465,19 @@ function historyChart(w) {
     svg.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
     wrap.prepend(svg);
   };
-  chartObserver = new ResizeObserver(draw);
-  chartObserver.observe(wrap);
-  return h("section", {class: "panel pad section"}, h("h2", null, g ? "Price over the last 60 days" : "Price since tracking began"),
-    h("p", {class: "lead"}, g ? "Cheapest direct round trip for your dates, on any airline."
+  const ro = new ResizeObserver(draw);
+  ro.observe(wrap);
+  chartObservers.push(ro);
+  return wrap;
+}
+function historyChart(w) {
+  const wrap = chartBox(w);
+  if (!wrap) return null;
+  const g = w.google;
+  return h("section", {class: "panel pad section"},
+    h("h2", null, g || w.combo_daily ? "Price over the last 60 days" : "Price since tracking began"),
+    h("p", {class: "lead"}, g ? (w.return ? "Cheapest direct round trip for your dates, on any airline." : "Cheapest direct flight for your date, on any airline.")
+      : w.combo_daily ? "The cheapest total there and back on each day, from Google's price history of every flight below."
       : w.combo ? "The total there and back, at each check." : "Your tracked flights, at each check."), wrap);
 }
 
@@ -543,16 +557,35 @@ function comboPanel(w) {
   return [block, board(w.current), h("div", {class: "book-wrap two"}, book(out, "Book going"), book(back, "Book coming back"))];
 }
 function comboOptions(w) {
+  // Each flight opens (tap) to show its own price history.
+  const leg = id => (D.watches || []).find(x => x.id === id);
+  const row = (o, best, dir) => {
+    const key = "leg:" + o.id, open = !!state.open[key];
+    const body = h("div", {class: "opt-more", hidden: !open});
+    const fill = () => {
+      const lw = leg(o.id), box = lw && chartBox(lw);
+      body.replaceChildren(...(box ? [h("p", {class: "foot"}, lw.google
+          ? `Google's last 60 days for the cheapest direct ${city(o.from)} → ${city(o.to)} flight on this date${o.rule ? " (any time)" : ""}.`
+          : "Since tracking began."), box] : [h("p", {class: "foot"}, "No price history yet.")]));
+    };
+    if (open) fill();
+    const btn = h("button", {class: "opt" + (o === best ? " best" : ""), type: "button", "aria-expanded": String(open), onclick: () => {
+      const now = btn.getAttribute("aria-expanded") !== "true";
+      state.open[key] = now; btn.setAttribute("aria-expanded", String(now)); body.hidden = !now;
+      if (now) fill();
+    }},
+      h("span", {class: "opt-city"}, city(dir === "out" ? o.to : o.from), o.rule ? h("small", null, o.rule) : null),
+      h("span", {class: "opt-flight"}, o.flights.join(" / ") || "—"),
+      h("span", {class: "opt-price num"}, o.price == null ? "—" : o === best ? inr(o.price) : `+${inr(o.price - best.price)}`),
+      icon(I_CHEV_D));
+    return [btn, body];
+  };
   const list = (label, date, opts, dir) => {
     const best = opts[0] && opts[0].price != null ? opts[0] : null;
-    return [h("h3", {class: "opt-h"}, `${label} · ${fWDM.format(dOnly(date))}`),
-      opts.map(o => h("div", {class: "opt" + (o === best ? " best" : "")},
-        h("span", {class: "opt-city"}, city(dir === "out" ? o.to : o.from), o.rule ? h("small", null, o.rule) : null),
-        h("span", {class: "opt-flight"}, o.flights.join(" / ") || "—"),
-        h("span", {class: "opt-price num"}, o.price == null ? "—" : o === best ? inr(o.price) : `+${inr(o.price - best.price)}`)))];
+    return [h("h3", {class: "opt-h"}, `${label} · ${fWDM.format(dOnly(date))}`), opts.map(o => row(o, best, dir))];
   };
   return h("section", {class: "panel pad section"}, h("h2", null, "Every way there and back"),
-    h("p", {class: "lead"}, "The cheapest each way makes the total; the others show how much more they cost."),
+    h("p", {class: "lead"}, "The cheapest each way makes the total. Tap any flight to see its price history."),
     list("Going", w.combo.out[0].date, w.combo.out, "out"), list("Coming back", w.combo.back[0].date, w.combo.back, "back"));
 }
 
@@ -573,7 +606,7 @@ function tripView(w) {
 const state = {which: {}, open: {}};
 function current() { const m = location.hash.match(/^#\/trip\/(.+)$/); return m ? (D.watches || []).find(w => w.id === decodeURIComponent(m[1])) : null; }
 function render(switched) {
-  if (chartObserver) { chartObserver.disconnect(); chartObserver = null; }
+  chartObservers.forEach(o => o.disconnect()); chartObservers = [];
   const y = window.scrollY, w = current();
   document.getElementById("app").replaceChildren(w ? tripView(w) : listView());
   document.title = w ? `${title(w)} · Flight Prices` : "Flight Prices";
