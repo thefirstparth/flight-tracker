@@ -25,6 +25,7 @@ With none set, alerts are only printed.
 from __future__ import annotations
 
 import argparse
+import html as _html
 import json
 import os
 import re
@@ -134,6 +135,7 @@ DEFAULT_SETTINGS = {
     # possible: "missing", "back", "broken" (tracker not getting prices), "started".
     "alerts": ["drop", "rise", "target"],
     "daily_summary": False,
+    "summary_time": "",  # e.g. "14:00": one Telegram summary of every trip each day, at the first check after this (IST)
     # Dashboard-only comparisons: similar trips within +/- 30 days and +/- 1 day.
     "insights": True,
     "insights_every_hours": 24,
@@ -378,19 +380,23 @@ def combo_best(combo: Combo, wstate: dict):
 
 def combo_message(kind: str, info: dict, c: Combo, st: dict, out_w: Watch, back_w: Watch, wstate: dict) -> str:
     price = st["last"]
-    head = {"drop": "🔻 PRICE DROP", "rise": "🔺 RISING FAST", "target": "🎯 TARGET REACHED"}.get(kind)
-    if not head:
+    icon = {"drop": "🔻", "rise": "🔺", "target": "🎯"}.get(kind)
+    if not icon:
         return ""
-    lines = [f"{head}: {c.name}{' · ' + c.who if c.who else ''}"]
     if "ref" in info:
         diff = price - info["ref"]
-        lines.append(f"{inr(price)} there and back, {'down' if diff < 0 else 'up'} {inr(abs(diff))} from {inr(info['ref'])}")
+        line = (f"<b>{inr(price)}</b> there and back  {'↓' if diff < 0 else '↑'} {inr(abs(diff))} "
+                f"({abs(diff) / info['ref']:.0%})")
     else:
-        lines.append(f"{inr(price)} there and back (your target {inr(c.target)})")
-    for label, w in (("Out", out_w), ("Back", back_w)):
+        line = f"<b>{inr(price)}</b> there and back · at or below your {inr(c.target)} target"
+    lines = [f"{icon} <b>{esc(c.name)}</b>" + (f" · {esc(c.who)}" if c.who else ""), line]
+    for label, w, place in (("Going", out_w, out_w.destination), ("Back", back_w, back_w.origin)):
         ws = wstate[w.id]
-        lines.append(f"{label}: {w.origin} → {w.destination} {' / '.join(ws.get('last_flights') or [])} · {inr(ws['last'])}")
-    return "\n".join(lines)
+        lines.append(esc(f"{label}: {city_name(place)} · {' / '.join(ws.get('last_flights') or [])} · "
+                         f"{_day(w.depart)} · {inr(ws['last'])}"))
+    text = "\n".join(lines)
+    _buttons[text] = _card_buttons(c.id, [("Book going", google_link(out_w)), ("Book back", google_link(back_w))])
+    return text
 
 
 # --------------------------------------------------------------------------
@@ -843,35 +849,90 @@ def describe_flights(flights, times) -> str:
     return " / ".join(parts) or "-"
 
 
+CITY_NAMES = {"SIN": "Singapore", "HKT": "Phuket", "BKK": "Bangkok", "BLR": "Bengaluru", "DEL": "Delhi",
+              "BOM": "Mumbai", "MAA": "Chennai", "HYD": "Hyderabad", "CCU": "Kolkata", "LKO": "Lucknow",
+              "KNU": "Kanpur", "IXD": "Prayagraj", "VNS": "Varanasi", "GOI": "Goa", "GOX": "Goa",
+              "DXB": "Dubai", "KUL": "Kuala Lumpur", "DPS": "Bali"}
+
+# Tap buttons for a message, by its text (Telegram inline keyboard: rows of (label, url)).
+_buttons: dict[str, list[list[tuple[str, str]]]] = {}
+
+
+def esc(text) -> str:
+    return _html.escape(str(text), quote=False)
+
+
+def city_name(code: str) -> str:
+    return CITY_NAMES.get(code, code)
+
+
+def display_name(w) -> str:
+    """What a trip is called in messages: its trip name (as on the dashboard), else the destination city."""
+    trip = getattr(w, "trip", "") or getattr(w, "name", "")
+    if isinstance(w, Combo):
+        return w.name
+    return trip if trip and not re.match(r"^[A-Z]{3}\b", trip) else city_name(w.destination)
+
+
+def _day(d: str) -> str:
+    return datetime.fromisoformat(d).strftime("%a %-d %b")
+
+
+def dates_text(w: Watch) -> str:
+    if w.depart_until:
+        out = f"{_day(w.depart)} – {_day(w.depart_until)}"
+        if w.ret:
+            back = _day(w.ret) + (f" – {_day(w.return_until)}" if w.return_until and w.return_until != w.ret else "")
+            return f"{out} → back {back}"
+        return out
+    return f"{_day(w.depart)} → {_day(w.ret)}" if w.ret else _day(w.depart)
+
+
+def legs_text(option: Option | None) -> str:
+    if not option:
+        return ""
+    if option.legs:
+        return " · ".join(f"{leg['flight']} {leg['dep'][11:16]}" for leg in option.legs)
+    if option.flights and all(is_date(f) for f in option.flights):
+        return "cheapest dates " + " → ".join(_day(f) for f in option.flights)
+    return " · ".join(option.flights)
+
+
+def trip_url(trip_id: str) -> str | None:
+    url = app_url()
+    return f"{url}/#/trip/{urllib.parse.quote(trip_id)}" if url else None
+
+
+def _card_buttons(trip_id: str, book: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    row = ([("Open trip", trip_url(trip_id))] if trip_url(trip_id) else []) + book
+    return [row] if row else []
+
+
 def event_message(kind: str, info: dict, w: Watch, st: dict, option: Option | None) -> str:
+    """A clean alert card (Telegram HTML). Its tap buttons are kept in _buttons."""
     price = st.get("last")
-    flights = describe_flights(option.flights, option.times) if option else ", ".join(w.flights or ())
-    extra = f"Lowest seen {inr(st['low'])}" if "low" in st else ""
-    if w.target:
-        extra += f" · target {inr(w.target)}"
-    link = google_link(w, option)
-    if kind == "drop":
-        diff = info["ref"] - price
-        head = f"🔻 PRICE DROP{' (new low)' if info.get('new_low') else ''}: {w.name}"
-        body = f"{inr(price)}, down {inr(diff)} ({diff / info['ref']:.1%}) from {inr(info['ref'])}"
-    elif kind == "rise":
+    head = f"<b>{esc(display_name(w))}</b>" + (f" · {esc(w.who)}" if w.who else "")
+    if kind in ("drop", "rise"):
         diff = price - info["ref"]
-        head = f"🔺 RISING FAST: {w.name}"
-        body = f"{inr(price)}, up {inr(diff)} ({diff / info['ref']:.1%}) from {inr(info['ref'])}"
+        arrow = "↓" if diff < 0 else "↑"
+        line = f"<b>{inr(price)}</b>  {arrow} {inr(abs(diff))} ({abs(diff) / info['ref']:.0%})"
+        if kind == "drop" and info.get("new_low"):
+            line += " · lowest yet"
+        icon = "🔻" if kind == "drop" else "🔺"
     elif kind == "target":
-        head = f"🎯 TARGET REACHED: {w.name}"
-        body = f"{inr(price)} (your target {inr(w.target)})"
+        icon, line = "🎯", f"<b>{inr(price)}</b> · at or below your {inr(w.target)} target"
     elif kind == "back":
-        head = f"✅ BACK: {w.name}"
-        body = f"Available again at {inr(price)}"
+        icon, line = "✅", f"<b>{inr(price)}</b> · available again"
     elif kind == "missing":
-        head = f"⚠️ NOT FOUND: {w.name}"
-        body = (f"{' + '.join('any direct' if f == ANY else f.replace('|', ' or ') for f in w.flights or ())} has not appeared in the last {st.get('misses')} checks "
-                "(sold out, schedule change, or no longer sold as a direct flight).")
-        return "\n".join([head, body, link])
+        icon, line = "⚠️", f"Not found in the last {st.get('misses')} checks (sold out or no longer direct)"
     else:
         return ""
-    return "\n".join([head, body, flights, extra, link])
+    lines = [f"{icon} {head}", line, esc(dates_text(w))]
+    if legs_text(option):
+        lines.append(esc(legs_text(option)))
+    text = "\n".join(lines)
+    _buttons[text] = _card_buttons(w.id, [("Book", google_link(w, option))])
+    return text
 
 
 def price_24h_ago(history: list[dict], wid: str, now: datetime) -> float | None:
@@ -909,6 +970,67 @@ def summary_message(watches, state, history, now, title) -> str:
     return "\n".join(lines).rstrip()
 
 
+def daily_summary_message(active: list[Watch], combos: list, wstate: dict, history: list[dict],
+                          latest: dict, now: datetime) -> str:
+    """The once-a-day message: every trip, its price, the change since yesterday,
+    and the book-or-wait word, soonest trip first. Telegram HTML."""
+    today = now.date()
+    items = []  # (depart, name, who, price, change, word, detail)
+    for c in combos:
+        st = wstate.get(c.id) or {}
+        best = combo_best(c, wstate)
+        old = price_24h_ago(history, c.id, now)
+        detail = ""
+        if best:
+            _, out_w, back_w = best
+            o, b = city_name(out_w.destination), city_name(back_w.origin)
+            detail = f"{o} both ways" if o == b else f"to {o}, back from {b}"
+            detail += f" · {_day(min(w.depart for w in c.outs))} → {_day(max(w.depart for w in c.backs))}"
+        items.append((min(w.depart for w in c.outs), c.name, c.who, best[0] if best else None,
+                      (best[0] - old) if best and old else None, "", detail))
+    for w in active:
+        if w.combo:
+            continue  # shown inside its combined trip
+        st = wstate.get(w.id) or {}
+        price = st.get("last") if not st.get("misses") else None
+        old = price_24h_ago(history, w.id, now)
+        advice = book_or_wait((latest.get("google") or {}).get(w.search_id),
+                              (latest.get("insights") or {}).get(w.search_id), w.depart, today)
+        word = {"book": "Book now", "fair": "Fair", "wait": "Wait"}.get((advice or {}).get("verdict"), "")
+        flights = st.get("last_flights") or []
+        detail = dates_text(w)
+        if flights and not all(is_date(f) for f in flights):
+            detail = " / ".join(flights) + " · " + detail
+        items.append((w.depart, display_name(w), w.who, price, (price - old) if price and old else None, word, detail))
+    items.sort(key=lambda x: x[0])
+
+    lines = [f"✈️ <b>Your flights</b> · {now.strftime('%a %-d %b')}", ""]
+    moves = []
+    for _, name, who, price, change, word, detail in items:
+        lines.append(f"<b>{esc(name)}</b>" + (f" · {esc(who)}" if who else ""))
+        if price is None:
+            lines.append("Not on sale yet" if detail else "No price yet")
+        else:
+            if change is None or abs(change) < 1:
+                move = "same as yesterday"
+            else:
+                move = f"{'↓' if change < 0 else '↑'} {inr(abs(change))} since yesterday"
+                moves.append((abs(change), name, change))
+            lines.append(f"<b>{inr(price)}</b> · {move}" + (f" · {word}" if word else ""))
+        if detail:
+            lines.append(esc(detail))
+        lines.append("")
+    if moves:
+        _, name, change = max(moves)
+        lines.append(f"Biggest move: <b>{esc(name)}</b> {'↓' if change < 0 else '↑'} {inr(abs(change))}")
+    else:
+        lines.append("No price changes since yesterday.")
+    text = "\n".join(lines).rstrip()
+    url = app_url()
+    _buttons[text] = [[("Open dashboard", url)]] if url else []
+    return text
+
+
 def app_url() -> str | None:
     """The web dashboard's address, when running on Vercel."""
     if os.environ.get("APP_URL"):
@@ -922,7 +1044,7 @@ def app_url() -> str | None:
 # Alert channels
 # --------------------------------------------------------------------------
 
-def _telegram(token: str, chat_id: str, text: str) -> None:
+def _telegram(token: str, chat_id: str, text: str, buttons: list | None = None) -> None:
     chunks, current = [], ""
     for line in text.splitlines(keepends=True):
         if len(current) + len(line) > 3900:
@@ -930,9 +1052,12 @@ def _telegram(token: str, chat_id: str, text: str) -> None:
             current = ""
         current += line
     chunks.append(current)
-    for chunk in chunks:
-        data = urllib.parse.urlencode({
-            "chat_id": chat_id, "text": chunk, "disable_web_page_preview": "true"}).encode()
+    for i, chunk in enumerate(chunks):
+        fields = {"chat_id": chat_id, "text": chunk, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+        if buttons and i == len(chunks) - 1:
+            fields["reply_markup"] = json.dumps({"inline_keyboard": [
+                [{"text": label, "url": url} for label, url in row if url] for row in buttons]})
+        data = urllib.parse.urlencode(fields).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
         with urllib.request.urlopen(req, timeout=30) as resp:
             if resp.status != 200:
@@ -972,9 +1097,16 @@ def _email(text: str, attachment: Path | None = None) -> None:
         smtp.send_message(msg)
 
 
-def send(text: str, dry_run: bool, attachment: Path | None = None) -> bool:
-    """Print the message and send it (plus an optional file) to every configured channel."""
-    print("\n----- message -----\n" + text + "\n-------------------")
+def plain(text: str) -> str:
+    """Telegram HTML to plain text (for email and the log)."""
+    return _html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def send(text: str, dry_run: bool, attachment: Path | None = None, buttons: list | None = None) -> bool:
+    """Print the message and send it (plus an optional file) to every configured channel.
+    `text` is Telegram HTML; `buttons` are rows of (label, url) tap buttons."""
+    print("\n----- message -----\n" + plain(text) + "\n" +
+          "".join(f"[{label}] " for row in buttons or [] for label, _ in row) + "\n-------------------")
     if attachment:
         print(f"(attached: {attachment.name})")
     if dry_run:
@@ -983,7 +1115,7 @@ def send(text: str, dry_run: bool, attachment: Path | None = None) -> bool:
     if os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"):
         used = True
         try:
-            _telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], text)
+            _telegram(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], text, buttons)
             if attachment:
                 _telegram_document(os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"],
                                    attachment, "Price dashboard: open this file to see charts of every watch.")
@@ -994,7 +1126,8 @@ def send(text: str, dry_run: bool, attachment: Path | None = None) -> bool:
     if os.environ.get("EMAIL_TO") and os.environ.get("EMAIL_PASSWORD"):
         used = True
         try:
-            _email(text, attachment)
+            _email(plain(text) + "".join(f"\n{label}: {url}" for row in buttons or [] for label, url in row),
+                   attachment)
             log("  sent by email")
         except Exception as e:
             ok = False
@@ -1052,6 +1185,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
     now_dt = datetime.now(IST).replace(microsecond=0)
     now = now_dt.isoformat()
     report = {"checked": 0, "answered": 0, "alerts": 0, "exit_code": 0, "skipped_busy": False, "paused": False}
+    active = [w for w in watches if w.last_date >= now_dt.date().isoformat()]
     gstat = state.setdefault("google", {})
     mine = gstat.setdefault("checkers", {}).setdefault(CHECKER, {})
     pause_until = mine.get("pause_until")
@@ -1061,6 +1195,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         report["paused"] = True
         if not dry_run:
             _note_run(state, now_dt, "paused")
+            _maybe_daily_summary(settings, active, state, store, now_dt, dry_run, report)
             store.save_state(state)
         return report
 
@@ -1254,7 +1389,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         title = "✈️ Flight tracker started. Current direct prices:" if first_run and not summary \
             else f"✈️ Daily flight price summary ({stamp})"
         history = store.load_history()
-        messages.append(("summary:" if summary else "started:") + summary_message(active, wstate, history, now_dt, title))
+        messages.append(("summary:" if summary else "started:") + esc(summary_message(active, wstate, history, now_dt, title)))
 
     # Dashboard-only comparisons, after the prices and only while time remains.
     insights = None
@@ -1286,12 +1421,41 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             dashboard_path = build_dashboard_safely(Path(config), store, dashboard_out)
 
     attach = dashboard_path if (first_run or summary) and settings["send_dashboard"] else None
-    if messages and not send("\n\n".join(messages), dry_run, attach):
-        report["exit_code"] = report["exit_code"] or 1
+    if messages:
+        if len(messages) == 1:
+            text, buttons = messages[0], _buttons.get(messages[0])
+        else:  # several trips changed: one message, one button
+            text = "\n\n".join(messages)
+            buttons = [[("Open dashboard", app_url())]] if app_url() else None
+        if not send(text, dry_run, attach, buttons):
+            report["exit_code"] = report["exit_code"] or 1
     report["alerts"] = len(messages)
     if not messages:
         log("\nNo alerts this time.")
+    _maybe_daily_summary(settings, active, state, store, now_dt, dry_run, report)
+    if report.get("summary_sent") and not dry_run:
+        store.save_state(state)
     return report
+
+
+def _maybe_daily_summary(settings: dict, active: list[Watch], state: dict, store, now_dt: datetime,
+                         dry_run: bool, report: dict) -> None:
+    """Send the day's summary once, at the first check at or after summary_time (IST).
+    Uses the latest prices even when Google is refusing, and says how fresh they are."""
+    at = settings.get("summary_time") or ""
+    today = now_dt.date().isoformat()
+    if not at or now_dt.strftime("%H:%M") < at or state.get("summary_sent_on") == today:
+        return
+    combos = settings.get("combos", [])
+    ids = [w.id for w in active] + [c.id for c in combos]
+    history = store.load_history(ids) if store.kind == "redis" else store.load_history()
+    text = daily_summary_message(active, combos, state.get("watches", {}), history, store.load_latest(), now_dt)
+    fresh = state.get("updated_at")
+    if fresh and (now_dt - datetime.fromisoformat(fresh)).total_seconds() > 3 * 3600:
+        text += f"\n<i>Prices last checked {datetime.fromisoformat(fresh):%-d %b, %H:%M}: Google has not been answering.</i>"
+    if send(text, dry_run, None, _buttons.get(text.split("\n<i>")[0])):
+        state["summary_sent_on"] = today
+        report["summary_sent"] = True
 
 
 # --------------------------------------------------------------------------

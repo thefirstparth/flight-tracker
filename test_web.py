@@ -104,6 +104,9 @@ class Stores(unittest.TestCase):
             self.assertEqual(store_mod.open_store(Path(".")).kind, "redis")
 
 
+REAL_DAILY_SUMMARY = tracker._maybe_daily_summary  # CheckLoop patches it out; its own test uses this
+
+
 def fake_options(key, settings, needed, **_):
     origin, dest, depart, ret = key
     if ".." in depart:
@@ -144,6 +147,9 @@ class CheckLoop(unittest.TestCase):
         q = mock.patch.object(tracker, "send", return_value=True)
         self.send = q.start()
         self.addCleanup(q.stop)
+        d = mock.patch.object(tracker, "_maybe_daily_summary")  # tested on its own, at a fixed time
+        d.start()
+        self.addCleanup(d.stop)
 
     def test_first_check_then_nothing_due(self):
         r1 = tracker.check(CONFIG, self.store)
@@ -235,6 +241,24 @@ class CheckLoop(unittest.TestCase):
         self.assertIn("Home", text)
         self.assertNotIn("Bengaluru - Lucknow", text)  # the flight itself sends nothing
 
+    def test_daily_summary_once_after_two_pm(self):
+        tracker.check(CONFIG, self.store, force=True)  # prices for every trip
+        settings, watches = tracker.load_config(CONFIG)
+        state = self.store.load_state()
+        report = {}
+        for hh, mm in ((13, 50), (14, 0), (14, 10)):
+            now = tracker.datetime(2026, 12, 2, hh, mm, tzinfo=tracker.IST)
+            with mock.patch.object(tracker, "send", return_value=True) as send:
+                REAL_DAILY_SUMMARY(settings, watches, state, self.store, now, False, report)
+            if (hh, mm) == (14, 0):
+                text, _, _, buttons = send.call_args[0]
+                self.assertIn("Your flights", text)
+                self.assertIn("<b>Home</b>", text)
+                self.assertNotIn("Bengaluru - Lucknow", text)  # its flights show inside Home
+            else:
+                send.assert_not_called()  # not before 2 pm, and only once a day
+        self.assertEqual(state["summary_sent_on"], "2026-12-02")
+
     def test_not_on_sale_is_not_google_refusing(self):
         def not_on_sale(key, settings, needed, **kw):
             tracker._answered_empty.add(key)  # what a window search does when no dates are on sale
@@ -296,7 +320,8 @@ class CheckLoop(unittest.TestCase):
             with mock.patch.object(tracker, "fetch_options", side_effect=cheaper):
                 tracker.check(CONFIG, self.store)
         sent = self.send.call_args[0][0]
-        self.assertIn("PRICE DROP", sent)
+        self.assertIn("🔻", sent)
+        self.assertIn("lowest yet", sent)
         self.assertNotIn("started", sent)
 
     def test_insights_saved_for_dashboard(self):

@@ -35,6 +35,7 @@
 
 [settings]
 owner_name = "Parth"
+summary_time = "14:00"   # one Telegram summary of every trip, each day at the first check after 2 pm IST
 currency = "INR"
 adults = 1
 direct_only = true
@@ -47,7 +48,7 @@ drop_alert_percent = 3
 # Also warn when a price climbs fast (a "book soon" signal).
 rise_alerts = true
 rise_alert_rupees = 1000
-rise_alert_percent = 10
+rise_alert_percent = 5
 
 # Warn if an exact flight is missing this many checks in a row
 # (sold out, schedule change, or Google not answering).
