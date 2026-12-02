@@ -130,6 +130,13 @@ h1:focus { outline: none; }
 .opt svg { width: 20px; height: 20px; color: var(--ink-3); transition: transform 0.2s; }
 .opt[aria-expanded="true"] svg { transform: rotate(180deg); }
 .opt-more { padding: 0 0 12px; }
+.fl { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 0;
+  border-top: 1px dashed var(--line); font-size: 14px; }
+.fl-time { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+.fl-code { display: flex; align-items: center; gap: 6px; font-family: var(--mono); min-width: 0; white-space: nowrap; }
+.fl-code small { font-family: system-ui, sans-serif; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.fl-price { font-weight: 650; text-align: right; color: var(--ink-2); }
+.fl.best .fl-price { color: var(--down); }
 .opt-more .chart { margin-top: 8px; }
 .opt-city { font-weight: 650; }
 .opt-city small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-3); }
@@ -562,9 +569,16 @@ function comboOptions(w) {
   const row = (o, best, dir) => {
     const key = "leg:" + o.id, open = !!state.open[key];
     const body = h("div", {class: "opt-more", hidden: !open});
+    const flights = (o.all || []).map((f, i) => {
+      const l = (f.legs || [])[0];
+      return h("div", {class: "fl" + (i === 0 ? " best" : "")},
+        h("span", {class: "fl-time"}, l ? `${hm(l.dep)} → ${hm(l.arr)}` : ""),
+        h("span", {class: "fl-code"}, logo(f.flights[0]), f.flights.join(" / "), l ? h("small", null, AIR[code(f.flights[0])] || "") : null),
+        h("span", {class: "fl-price num"}, i === 0 ? inr(f.price) : f.price === o.all[0].price ? "same" : `+${inr(f.price - o.all[0].price)}`));
+    });
     const fill = () => {
       const lw = leg(o.id), box = lw && chartBox(lw);
-      body.replaceChildren(...(box ? [h("p", {class: "foot"}, lw.google
+      body.replaceChildren(...flights, ...(box ? [h("p", {class: "foot"}, lw.google
           ? `Google's last 60 days for the cheapest direct ${city(o.from)} → ${city(o.to)} flight on this date${o.rule ? " (any time)" : ""}.`
           : "Since tracking began."), box] : [h("p", {class: "foot"}, "No price history yet.")]));
     };
@@ -574,7 +588,8 @@ function comboOptions(w) {
       state.open[key] = now; btn.setAttribute("aria-expanded", String(now)); body.hidden = !now;
       if (now) fill();
     }},
-      h("span", {class: "opt-city"}, city(dir === "out" ? o.to : o.from), o.rule ? h("small", null, o.rule) : null),
+      h("span", {class: "opt-city"}, city(dir === "out" ? o.to : o.from),
+        h("small", null, [o.rule, (o.all || []).length ? `${o.all.length} direct flight${o.all.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "))),
       h("span", {class: "opt-flight"}, o.flights.join(" / ") || "—"),
       h("span", {class: "opt-price num"}, o.price == null ? "—" : o === best ? inr(o.price) : `+${inr(o.price - best.price)}`),
       icon(I_CHEV_D));
@@ -585,7 +600,7 @@ function comboOptions(w) {
     return [h("h3", {class: "opt-h"}, `${label} · ${fWDM.format(dOnly(date))}`), opts.map(o => row(o, best, dir))];
   };
   return h("section", {class: "panel pad section"}, h("h2", null, "Every way there and back"),
-    h("p", {class: "lead"}, "The cheapest each way makes the total. Tap any flight to see its price history."),
+    h("p", {class: "lead"}, "The cheapest each way makes the total. Tap a city to see every flight and its price history."),
     list("Going", w.combo.out[0].date, w.combo.out, "out"), list("Coming back", w.combo.back[0].date, w.combo.back, "back"));
 }
 

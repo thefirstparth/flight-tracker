@@ -113,7 +113,12 @@ def collect(config: Path, store) -> dict:
             e = by_id[w.id]
             ok = e["state"].get("last") is not None and not e["state"].get("misses")
             cur = e["current"] or {}
+            # every direct flight that fits this leg's rules, cheapest first
+            fits = sorted(tracker.matching_options(w, [
+                tracker.Option(o["price"], tuple(o["flights"]), (), tuple(o.get("legs") or ()))
+                for o in (searches.get(w.search_id) or {}).get("options", [])]), key=lambda o: (o.price, o.flights))
             return {"id": w.id, "from": w.origin, "to": w.destination, "date": w.depart,
+                    "all": [{"price": o.price, "flights": list(o.flights), "legs": list(o.legs)} for o in fits[:10]],
                     "price": e["state"]["last"] if ok else None, "flights": e["state"].get("last_flights") or [],
                     "legs": cur.get("legs") or [], "link": e["link"], "rule": e["time_rule"],
                     "checked_at": e["checked_at"]}
