@@ -248,3 +248,29 @@ class DateWindows(unittest.TestCase):
             self.assertEqual(t._search_windows(self.KEY, S), [])
         self.assertNotIn(self.KEY, t._answered_empty)
         self.assertEqual(len(t._window_prices[t.search_id(self.KEY)]), 1)  # the first pair is remembered
+
+
+class TimeWindows(unittest.TestCase):
+    def leg(self, flight, dep, arr):
+        return {"flight": flight, "dep": dep, "arr": arr}
+
+    def test_round_trip_windows(self):
+        w = watch(ret="2027-01-26", out_arrive=("05:00", "11:00"), back_depart=("10:00", "18:30"))
+        def opt(price, out, back):
+            return t.Option(price, (out[0], back[0]), ("a", "b"), (self.leg(*out), self.leg(*back)))
+        night_out = opt(30000, ("TG 356", "2027-01-22T16:15", "2027-01-22T21:30"), ("6E 1214", "2027-01-26T10:50", "2027-01-26T13:15"))
+        late_back = opt(31000, ("6E 1213", "2027-01-22T02:00", "2027-01-22T07:20"), ("TG 325", "2027-01-26T21:50", "2027-01-27T00:05"))
+        good = opt(36000, ("6E 1213", "2027-01-22T02:00", "2027-01-22T07:20"), ("IX 895", "2027-01-26T16:25", "2027-01-26T19:00"))
+        self.assertEqual(t.pick(w, [night_out, late_back, good]).price, 36000)
+        self.assertEqual(t.time_rule(w), "out: lands 05:00–11:00 · back: leaves 10:00–18:30")
+
+    def test_one_way_landing_window(self):
+        w = watch(out_arrive=("07:00", "16:00"))
+        late = t.Option(6521, ("6E 903",), ("a",), (self.leg("6E 903", "2027-01-22T19:30", "2027-01-22T22:00"),))
+        ok = t.Option(6600, ("6E 6596",), ("a",), (self.leg("6E 6596", "2027-01-22T12:05", "2027-01-22T14:30"),))
+        self.assertEqual(t.pick(w, [late, ok]).flights, ("6E 6596",))
+        self.assertIsNone(t.pick(w, [late]))
+
+    def test_window_across_midnight(self):
+        self.assertTrue(t._in_window("00:30", ("22:00", "02:00")))
+        self.assertFalse(t._in_window("12:00", ("22:00", "02:00")))

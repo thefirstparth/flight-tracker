@@ -166,6 +166,12 @@ class Watch:
     return_until: str | None = None
     quiet_until: str | None = None  # tracked, but no Telegram alerts before this date
     check_every_hours: float | None = None  # this watch only; default: check_every_minutes
+    # Optional time windows, local airport time ("07:00", "16:00"): only flights
+    # that leave / land inside them count for this watch.
+    out_depart: tuple[str, str] | None = None
+    out_arrive: tuple[str, str] | None = None
+    back_depart: tuple[str, str] | None = None
+    back_arrive: tuple[str, str] | None = None
 
     @property
     def flexible(self) -> bool:
@@ -308,8 +314,17 @@ def load_config(path: Path) -> tuple[dict, list[Watch]]:
         every = float(w["check_every_hours"]) if w.get("check_every_hours") else None
         if every is not None and not 0.5 <= every <= 48:
             raise ConfigError(f"watch {name!r}: check_every_hours must be 0.5 to 48")
+        windows = {}
+        for field_name in ("out_depart", "out_arrive", "back_depart", "back_arrive"):
+            if w.get(field_name):
+                m = re.fullmatch(r"\s*([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*", str(w[field_name]))
+                if not m:
+                    raise ConfigError(f"watch {name!r}: {field_name} must look like \"07:00-16:00\"")
+                windows[field_name] = (f"{m[1]}:{m[2]}", f"{m[3]}:{m[4]}")
+                if field_name.startswith("back") and not ret:
+                    raise ConfigError(f"watch {name!r}: {field_name} needs a return date")
         watches.append(Watch(wid, name, origin, destination, depart, ret, flights, target, trip,
-                             until, trip_days, str(w.get("who") or ""), ret_until, quiet, every))
+                             until, trip_days, str(w.get("who") or ""), ret_until, quiet, every, **windows))
     return settings, watches
 
 
@@ -342,6 +357,9 @@ def _tune_library() -> None:
     except Exception as e:  # a library update changed this; the tracker still works, just slower
         log(f"(could not tune the flights library: {type(e).__name__})")
 
+
+# Outbound time windows per round-trip search, from the watches (set by check()).
+_outbound_windows: dict[tuple, list[tuple]] = {}
 
 # Google's own price insight for a search (typical range, 60-day history,
 # cheaper-date suggestion), captured from the same answer as the flights.
@@ -554,6 +572,14 @@ def _round_trip(client, filters, locale, watched_outbound: set[str], key: tuple 
     by_price = sorted(outbound, key=lambda ob: ob.price if ob.price is not None else float("inf"))
     chosen = by_price[:ROUND_TRIP_CHEAPEST_OUTBOUND] + [ob for ob in by_price[ROUND_TRIP_CHEAPEST_OUTBOUND:]
                                                        if code(ob) in watched_outbound]
+    # A watch with an outbound time window needs the cheapest outbound flights
+    # *inside* that window priced too, even if cheaper ones exist outside it.
+    def fits(ob, win):
+        leg = ob.legs[0]
+        return (_in_window(leg.departure_datetime.strftime("%H:%M"), win[0])
+                and _in_window(ob.legs[-1].arrival_datetime.strftime("%H:%M"), win[1]))
+    for win in _outbound_windows.get(key, []):
+        chosen += [ob for ob in by_price if ob not in chosen and fits(ob, win)][:ROUND_TRIP_CHEAPEST_OUTBOUND]
     combos = []
     for i, ob in enumerate(chosen):
         if i:
@@ -611,17 +637,48 @@ def all_found(patterns, found) -> bool:
     return all(any(matches(p, f) for f in found) for p in patterns)
 
 
+def _in_window(hhmm: str, window: tuple[str, str] | None) -> bool:
+    """Is a local time ("07:20") inside a window like ("05:00", "11:00")? Windows may cross midnight."""
+    if not window:
+        return True
+    start, end = window
+    return start <= hhmm <= end if start <= end else (hhmm >= start or hhmm <= end)
+
+
+def times_ok(watch: Watch, option: Option) -> bool:
+    """Do the option's flight times fit the watch's time windows? (Options without
+    flight times, such as a cheapest-dates result, are not filtered.)"""
+    if not option.legs or not any((watch.out_depart, watch.out_arrive, watch.back_depart, watch.back_arrive)):
+        return True
+    out, back = option.legs[0], option.legs[-1]
+    ok = _in_window(out["dep"][11:16], watch.out_depart) and _in_window(out["arr"][11:16], watch.out_arrive)
+    if watch.ret and len(option.legs) > 1:
+        ok = ok and _in_window(back["dep"][11:16], watch.back_depart) and _in_window(back["arr"][11:16], watch.back_arrive)
+    return ok
+
+
+def time_rule(watch: Watch) -> str:
+    """The watch's time windows in words, e.g. "lands 07:00-16:00"."""
+    def part(prefix, dep, arr):
+        bits = ([f"leaves {dep[0]}–{dep[1]}"] if dep else []) + ([f"lands {arr[0]}–{arr[1]}"] if arr else [])
+        return (prefix + ", ".join(bits)) if bits else ""
+    if watch.ret:
+        parts = [part("out: ", watch.out_depart, watch.out_arrive), part("back: ", watch.back_depart, watch.back_arrive)]
+    else:
+        parts = [part("", watch.out_depart, watch.out_arrive)]
+    return " · ".join(p for p in parts if p)
+
+
 def matching_options(watch: Watch, options: list[Option]) -> list[Option]:
-    if not watch.flights:
-        return list(options)
-    return [o for o in options if matches(watch.flights, o.flights)]
+    fitting = options if not watch.flights else [o for o in options if matches(watch.flights, o.flights)]
+    return [o for o in fitting if times_ok(watch, o)]
 
 
 def pick(watch: Watch, options: list[Option]) -> Option | None:
+    candidates = matching_options(watch, options)
     if watch.flights:
-        candidates = matching_options(watch, options)
         return min(candidates, key=lambda o: (o.price, o.times)) if candidates else None
-    return min(options, key=lambda o: (o.price, o.flights if watch.flexible else o.times)) if options else None
+    return min(candidates, key=lambda o: (o.price, o.flights if watch.flexible else o.times)) if candidates else None
 
 
 # --------------------------------------------------------------------------
@@ -955,6 +1012,10 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
     searches = state.setdefault("searches", {})
     for sid in [k for k in searches if k not in {search_id(k2) for k2 in needed}]:
         del searches[sid]  # search no longer used by any watch
+    _outbound_windows.clear()
+    for w in active:
+        if w.ret and (w.out_depart or w.out_arrive):
+            _outbound_windows.setdefault(w.search_key, []).append((w.out_depart, w.out_arrive))
     every: dict[tuple, float] = {}  # minutes between checks, per search
     for w in active:
         minutes = w.check_every_hours * 60 if w.check_every_hours else settings["check_every_minutes"]
