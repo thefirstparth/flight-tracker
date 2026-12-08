@@ -236,18 +236,26 @@ class DateWindows(unittest.TestCase):
             self.assertEqual(t._search_windows(self.KEY, S), [])
         self.assertIn(self.KEY, t._answered_empty)
 
-    def test_refusal_stops_and_keeps_progress(self):
+    def test_pages_without_prices_stop_quietly(self):
         calls = []
 
-        def refuse_second(o, d, dep, ret, s):
+        def no_prices(o, d, dep, ret, s):
             calls.append(dep)
-            if len(calls) > 1:
-                raise t.NotAnswered("blocked")
-            return 9000.0
-        with mock.patch.object(t, "_cheapest_on", side_effect=refuse_second):
+            raise t.NotAnswered("page without flights")
+        with mock.patch.object(t, "_cheapest_on", side_effect=no_prices):
             self.assertEqual(t._search_windows(self.KEY, S), [])
-        self.assertNotIn(self.KEY, t._answered_empty)
-        self.assertEqual(len(t._window_prices[t.search_id(self.KEY)]), 1)  # the first pair is remembered
+        self.assertIn(self.KEY, t._answered_empty)  # shown as "no prices yet", never a pause for every trip
+        self.assertEqual(len(calls), 4)  # two pages, two tries each, then it stops for this run
+
+    def test_one_page_without_prices_is_skipped(self):
+        def first_missing(o, d, dep, ret, s):
+            if (dep, ret) == ("2027-10-23", "2027-10-31"):
+                raise t.NotAnswered("page without flights")
+            return 9000.0
+        with mock.patch.object(t, "_cheapest_on", side_effect=first_missing), \
+                mock.patch.object(t, "_search_once", return_value=[]):
+            got = t._search_windows(self.KEY, S)
+        self.assertEqual(got[0].price, 9000.0)
 
 
 class TimeWindows(unittest.TestCase):
@@ -289,3 +297,24 @@ class EmptyPage(unittest.TestCase):
         with mock.patch("fli.search._tfs.fetch_payload", return_value=page), \
                 mock.patch("fli.search._tfs.build_tfs", return_value="x"):
             self.assertEqual(t._shopping(mock.Mock(), mock.Mock(), {"currency": "INR"}), [])
+
+
+class BookNow(unittest.TestCase):
+    from datetime import datetime as _dt
+    NOW = _dt(2026, 12, 9, 12, 0, tzinfo=t.IST)
+
+    def test_lowest_in_14_days(self):
+        r = t.book_signal(26000, [27000, 27200, 26500], None, None, {}, self.NOW)
+        self.assertEqual(r, {"low14": 26500})
+        self.assertIsNone(t.book_signal(26300, [27000, 27200, 26500], None, None, {}, self.NOW))  # only Rs 200 lower
+
+    def test_below_usual_and_target(self):
+        self.assertIn("below_usual", t.book_signal(25000, [], 26000, None, {}, self.NOW))
+        self.assertIn("target", t.book_signal(36900, [], None, 37000, {}, self.NOW))
+
+    def test_told_once_per_low(self):
+        st = {"book_price": 26000, "book_at": "2026-12-08T10:00:00+05:30"}
+        self.assertIsNone(t.book_signal(25900, [27000, 27200, 26500], 27000, None, st, self.NOW))  # same low
+        self.assertIsNotNone(t.book_signal(25600, [27000, 27200, 26500], 27000, None, st, self.NOW))  # lower again
+        old = {"book_price": 26000, "book_at": "2026-11-20T10:00:00+05:30"}  # over 14 days ago
+        self.assertIsNotNone(t.book_signal(25900, [27000, 27200, 26500], 27000, None, old, self.NOW))

@@ -353,7 +353,7 @@ function listView() {
     .sort((a, b) => a.depart < b.depart ? -1 : a.depart > b.depart ? 1 : 0);
   const rows = ws.map(w => {
     const st = w.state || {}, a = w.advice;
-    const [cls, word] = notOnSale(w) ? ["w-none", "Not on sale yet"] : st.misses ? ["w-wait", "Not found"]
+    const [cls, word] = notOnSale(w) ? ["w-none", "No prices yet"] : st.misses ? ["w-wait", "Not found"]
       : w.combo && st.last != null ? ["w-none", comboVia(w)]
       : a ? WORD[a.verdict] : ["w-none", st.last == null ? "Checking…" : ""];
     return h("a", {class: "row", href: "#/trip/" + encodeURIComponent(w.id)},
@@ -416,7 +416,7 @@ function pricePanel(w, which) {
     h("div", {class: "sub"}, `${w.return ? "Round trip" : "One way"}${w.depart_until ? " · cheapest of these dates" : ""}` +
       `${w.time_rule ? " · " + w.time_rule : ""}` +
       `${checked ? " · checked " + ago(t(checked)) : ""}`),
-    notOnSale(w) ? h("p", {class: "reason"}, "Not on sale yet: Google shows no direct flights for these dates. Checked every few hours; the price appears here as soon as there is one.")
+    notOnSale(w) ? h("p", {class: "reason"}, "No prices yet. These dates may already be on sale, but Google only shows the tracker prices from about 8 months before the flight. Checked every few hours; the price appears here as soon as it can see one.")
       : st.misses ? h("div", {class: "pill p-wait"}, "Not found on the last check") : null,
     a ? h("div", {class: "pill " + PILL[a.verdict]}, a.title) : null,
     a ? h("p", {class: "reason"}, a.summary) : null,

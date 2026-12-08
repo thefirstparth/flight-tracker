@@ -259,6 +259,43 @@ class CheckLoop(unittest.TestCase):
                 send.assert_not_called()  # not before 2 pm, and only once a day
         self.assertEqual(state["summary_sent_on"], "2026-12-02")
 
+    def test_book_now_is_its_own_message(self):
+        price = {"v": 30000}
+
+        def opts(key, settings, needed, **kw):
+            out = fake_options(key, settings, needed)
+            if key[0] == "DEL":
+                return [tracker.Option(price["v"], o.flights, o.times) for o in out]
+            return out
+        with mock.patch.dict(tracker.DEFAULT_SETTINGS, {"alerts": ["book", "problem"]}), \
+                mock.patch.object(tracker, "fetch_options", side_effect=opts):
+            for v in (30000, 30200, 29900, 30100):  # a few ordinary checks
+                price["v"] = v
+                tracker.check(CONFIG, self.store, force=True)
+            sent = [c[0][0] for c in self.send.call_args_list]
+            self.assertFalse(any("Parents" in x for x in sent))  # small moves: no Telegram at all
+            self.assertEqual(sum("Phuket" in x for x in sent), 1)  # (made-up Phuket price is under its target: told once)
+            price["v"] = 27000  # lowest in 14 days
+            tracker.check(CONFIG, self.store, force=True)
+            price["v"] = 26900  # still about the same low: told once
+            tracker.check(CONFIG, self.store, force=True)
+        texts = [c[0][0] for c in self.send.call_args_list]
+        book = [x for x in texts if "BOOK NOW" in x and "Parents" in x]
+        self.assertEqual(len(book), 1)
+        self.assertTrue(book[0].startswith("🟢"))
+        self.assertIn("Parents", book[0])
+        self.assertIn("lowest in 14 days", book[0])
+
+    def test_problem_alert_once_a_day(self):
+        state = {"updated_at": "2026-12-09T03:00:00+05:30", "google": {"last_problem": "vercel: empty answer"}}
+        settings = {"alerts": ["book", "problem"]}
+        report = {}
+        now = tracker.datetime(2026, 12, 9, 10, 0, tzinfo=tracker.IST)
+        tracker._maybe_problem_alert(settings, state, now, False, report)
+        tracker._maybe_problem_alert(settings, state, now + tracker.timedelta(hours=1), False, report)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIn("No new prices for 7 hours", self.send.call_args[0][0])
+
     def test_not_on_sale_is_not_google_refusing(self):
         def not_on_sale(key, settings, needed, **kw):
             tracker._answered_empty.add(key)  # what a window search does when no dates are on sale

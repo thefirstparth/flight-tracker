@@ -133,7 +133,10 @@ DEFAULT_SETTINGS = {
     "check_every_minutes": 30,  # how often each watch is refreshed
     # Telegram/email only for these (price changes on tracked flights). Also
     # possible: "missing", "back", "broken" (tracker not getting prices), "started".
-    "alerts": ["drop", "rise", "target"],
+    # Telegram buzzes only for: "book" (a real low: lowest in 14 days, below
+    # Google's usual range, or at your target) and "problem" (no prices for hours).
+    # Also possible: "drop", "rise" (small moves; the 2 pm summary shows them anyway).
+    "alerts": ["book", "problem"],
     "daily_summary": False,
     "summary_time": "",  # e.g. "14:00": one Telegram summary of every trip each day, at the first check after this (IST)
     # Dashboard-only comparisons: similar trips within +/- 30 days and +/- 1 day.
@@ -938,6 +941,57 @@ def event_message(kind: str, info: dict, w: Watch, st: dict, option: Option | No
     return text
 
 
+BOOK_WINDOW_DAYS = 14
+BOOK_MIN_SAVING = 300  # a new low must beat the previous one by at least this much (rupees)
+PROBLEM_HOURS = 6  # no new prices for this long: one "tracker problem" alert that day
+
+
+def _recent_prices(history: list[dict], wid: str, now: datetime, google: dict | None = None) -> list[float]:
+    """Prices seen in the last BOOK_WINDOW_DAYS: our own checks, plus Google's daily history when given."""
+    since = (now - timedelta(days=BOOK_WINDOW_DAYS)).isoformat()
+    out = [float(r["price"]) for r in history if r["watch_id"] == wid and r.get("price") and r["checked_at"] >= since]
+    first_day = (now - timedelta(days=BOOK_WINDOW_DAYS)).date().isoformat()
+    out += [float(p) for d, p in ((google or {}).get("history") or []) if d >= first_day and p]
+    return out
+
+
+def book_signal(price: float, recent: list[float], usual_low: float | None, target: float | None,
+                st: dict, now: datetime) -> dict | None:
+    """Is this a price to book right away? Yes when it is the lowest in 14 days (by at
+    least BOOK_MIN_SAVING), below Google's usual range, or at/below your target, and
+    you have not already been told about this low (or a lower one) in the last 14 days."""
+    reasons = {}
+    low = min(recent) if len(recent) >= 3 else None
+    if low is not None and price <= low - BOOK_MIN_SAVING:
+        reasons["low14"] = low
+    if usual_low and price < usual_low:
+        reasons["below_usual"] = usual_low
+    if target and price <= target:
+        reasons["target"] = target
+    if not reasons:
+        return None
+    told, at = st.get("book_price"), st.get("book_at")
+    if told and at and (now - datetime.fromisoformat(at)).days < BOOK_WINDOW_DAYS and price > told - BOOK_MIN_SAVING:
+        return None  # already told about this low
+    return reasons
+
+
+def book_message(name: str, who: str, price: float, reasons: dict, lines: list[str], trip_id: str,
+                 book: list[tuple[str, str]], usual: tuple | None = None) -> str:
+    """The loud one: its own Telegram message, sent the moment a trip hits a real low."""
+    why = []
+    if "target" in reasons:
+        why.append(f"at or below your {inr(reasons['target'])} target")
+    if "low14" in reasons:
+        why.append(f"lowest in {BOOK_WINDOW_DAYS} days (was {inr(reasons['low14'])})")
+    if "below_usual" in reasons:
+        why.append(f"below Google's usual {inr(usual[0])}–{inr(usual[1])}" if usual else "below Google's usual range")
+    text = "\n".join([f"🟢 <b>BOOK NOW · {esc(name)}</b>" + (f" · {esc(who)}" if who else ""),
+                      f"<b>{inr(price)}</b>  " + esc(" · ".join(why))] + [esc(x) for x in lines if x])
+    _buttons[text] = _card_buttons(trip_id, book)
+    return text
+
+
 def price_24h_ago(history: list[dict], wid: str, now: datetime) -> float | None:
     cutoff = (now - timedelta(hours=24)).isoformat()
     best = None
@@ -1012,7 +1066,7 @@ def daily_summary_message(active: list[Watch], combos: list, wstate: dict, histo
     for _, name, who, price, change, word, detail in items:
         lines.append(f"<b>{esc(name)}</b>" + (f" · {esc(who)}" if who else ""))
         if price is None:
-            lines.append("Not on sale yet" if detail else "No price yet")
+            lines.append("No prices yet")
         else:
             if change is None or abs(change) < 1:
                 move = "same as yesterday"
@@ -1199,6 +1253,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         if not dry_run:
             _note_run(state, now_dt, "paused")
             _maybe_daily_summary(settings, active, state, store, now_dt, dry_run, report)
+            _maybe_problem_alert(settings, state, now_dt, dry_run, report)
             store.save_state(state)
         return report
 
@@ -1296,6 +1351,12 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             gstat.pop("pause_until", None)
 
     messages, history_rows, event_rows = [], [], []
+    # For the BOOK NOW signal: the last 14 days of prices, and Google's history from earlier runs.
+    history = latest_before = None
+    if any(v for v in results.values()):
+        ids = [w.id for w in active] + [c.id for c in settings["combos"]]
+        history = store.load_history(ids) if store.kind == "redis" else store.load_history()
+        latest_before = store.load_latest()
     wstate = state.setdefault("watches", {})
     # "Google not answering" only when every route's latest attempt failed,
     # not when one stubborn route happens to be the only one due this run.
@@ -1340,6 +1401,23 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         shown = f"{inr(option.price)}  {describe_flights(option.flights, option.times)}" if option else "NOT FOUND"
         log(f"{w.name}\n    {shown}")
         quiet = bool(w.combo) or (bool(w.quiet_until) and now_dt.date().isoformat() < w.quiet_until)
+        if option and history is not None and not any(k == "baseline" for k, _ in events):
+            g = google.get(w.search_id) or (latest_before.get("google") or {}).get(w.search_id)
+            cheapest_kind = not w.flights or any(f == ANY or "|" in f for f in w.flights)
+            recent = _recent_prices(history, w.id, now_dt, g if cheapest_kind else None)
+            reasons = book_signal(option.price, recent, (g or {}).get("low"), w.target, st, now_dt)
+            if reasons:
+                st.update(book_price=option.price, book_at=now)
+                events = [(k, i) for k, i in events if k != "target"]  # the BOOK NOW message says it
+                usual = (g["low"], g["high"]) if g and g.get("low") else None
+                text = book_message(display_name(w), w.who, option.price, reasons,
+                                    [dates_text(w), legs_text(option)], w.id, [("Book", google_link(w, option))], usual)
+                event_rows.append({"checked_at": now, "watch_id": w.id, "kind": "book",
+                                   "price": f"{option.price:.0f}", "reference": f"{reasons.get('low14', 0):.0f}"})
+                if quiet:
+                    log(f"    (no BOOK NOW alert: " + (f"goes to combo {w.combo!r})" if w.combo else f"quiet until {w.quiet_until})"))
+                else:
+                    messages.append("book:" + text)
         for kind, info in events:
             event_rows.append({
                 "checked_at": now, "watch_id": w.id, "kind": kind,
@@ -1371,6 +1449,32 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         log(f"{c.name} (combined)\n    {inr(total)}  out {out_w.destination} {inr(wstate[out_w.id]['last'])}"
             f" + back from {back_w.origin} {inr(wstate[back_w.id]['last'])}")
         quiet = bool(c.quiet_until) and now_dt.date().isoformat() < c.quiet_until
+        if history is not None and not any(k == "baseline" for k, _ in events):
+            # the total's recent prices: our own checks, plus Google's daily history of the legs
+            gl = {**(latest_before.get("google") or {}), **google}
+            def daily(legs):
+                out = {}
+                for lw in legs:
+                    for d, p in ((gl.get(lw.search_id) or {}).get("history") or []):
+                        out[d] = min(out.get(d, p), p)
+                return out
+            going, coming = daily(c.outs), daily(c.backs)
+            totals = {"history": [[d, going[d] + coming[d]] for d in set(going) & set(coming)]}
+            reasons = book_signal(total, _recent_prices(history, c.id, now_dt, totals), None, c.target,
+                                  wstate[c.id], now_dt)
+            if reasons:
+                wstate[c.id].update(book_price=total, book_at=now)
+                events = [(k, i) for k, i in events if k != "target"]
+                lines = [f"Going: {city_name(out_w.destination)} · {' / '.join(wstate[out_w.id].get('last_flights') or [])}"
+                         f" · {_day(out_w.depart)} · {inr(wstate[out_w.id]['last'])}",
+                         f"Back: {city_name(back_w.origin)} · {' / '.join(wstate[back_w.id].get('last_flights') or [])}"
+                         f" · {_day(back_w.depart)} · {inr(wstate[back_w.id]['last'])}"]
+                text = book_message(c.name, c.who, total, reasons, lines, c.id,
+                                    [("Book going", google_link(out_w)), ("Book back", google_link(back_w))])
+                event_rows.append({"checked_at": now, "watch_id": c.id, "kind": "book", "price": f"{total:.0f}",
+                                   "reference": f"{reasons.get('low14', 0):.0f}"})
+                if not quiet:
+                    messages.append("book:" + text)
         for kind, info in events:
             event_rows.append({"checked_at": now, "watch_id": c.id, "kind": kind, "price": f"{total:.0f}",
                                "reference": f"{info['ref']:.0f}" if "ref" in info else ""})
@@ -1424,11 +1528,16 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             dashboard_path = build_dashboard_safely(Path(config), store, dashboard_out)
 
     attach = dashboard_path if (first_run or summary) and settings["send_dashboard"] else None
-    if messages:
-        if len(messages) == 1:
-            text, buttons = messages[0], _buttons.get(messages[0])
-        else:  # several trips changed: one message, one button
-            text = "\n\n".join(messages)
+    loud = [m for m in messages if m.startswith("🟢")]  # BOOK NOW: each its own message
+    rest = [m for m in messages if not m.startswith("🟢")]
+    for text in loud:
+        if not send(text, dry_run, None, _buttons.get(text)):
+            report["exit_code"] = report["exit_code"] or 1
+    if rest:
+        if len(rest) == 1:
+            text, buttons = rest[0], _buttons.get(rest[0])
+        else:  # several at once: one message, one button
+            text = "\n\n".join(rest)
             buttons = [[("Open dashboard", app_url())]] if app_url() else None
         if not send(text, dry_run, attach, buttons):
             report["exit_code"] = report["exit_code"] or 1
@@ -1436,9 +1545,48 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
     if not messages:
         log("\nNo alerts this time.")
     _maybe_daily_summary(settings, active, state, store, now_dt, dry_run, report)
-    if report.get("summary_sent") and not dry_run:
+    _maybe_problem_alert(settings, state, now_dt, dry_run, report)
+    if (report.get("summary_sent") or report.get("problem_sent")) and not dry_run:
         store.save_state(state)
     return report
+
+
+def _maybe_problem_alert(settings: dict, state: dict, now_dt: datetime, dry_run: bool, report: dict) -> None:
+    """One message a day at most when no new prices have arrived for PROBLEM_HOURS,
+    so you know to look at Google Flights yourself for anything urgent."""
+    if "problem" not in settings["alerts"]:
+        return
+    last = state.get("updated_at")
+    today = now_dt.date().isoformat()
+    if not last or state.get("problem_sent_on") == today:
+        return
+    hours = (now_dt - datetime.fromisoformat(last)).total_seconds() / 3600
+    if hours < PROBLEM_HOURS:
+        return
+    problem = ((state.get("google") or {}).get("last_problem") or "").split(": ", 1)[-1]
+    text = (f"⚠️ <b>No new prices for {int(hours)} hours</b>\n"
+            f"Google isn't answering the tracker{' (' + esc(problem) + ')' if problem else ''}. "
+            "It keeps trying; check Google Flights yourself for anything urgent.")
+    url = app_url()
+    if send(text, dry_run, None, [[("Open dashboard", url)]] if url else None):
+        state["problem_sent_on"] = today
+        report["problem_sent"] = True
+
+
+def library_update_note() -> str:
+    """A line for the daily summary when a newer flights library is out (checked on PyPI)."""
+    try:
+        from importlib.metadata import version
+        mine = version("flights")
+        with urllib.request.urlopen("https://pypi.org/pypi/flights/json", timeout=8) as resp:
+            latest = json.load(resp)["info"]["version"]
+    except Exception:
+        return ""
+    def parts(v):
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    if parts(latest) > parts(mine):
+        return f"🔧 Update available for the flight-price library: {latest} (running {mine}). Ask Claude to update."
+    return ""
 
 
 def _maybe_daily_summary(settings: dict, active: list[Watch], state: dict, store, now_dt: datetime,
@@ -1453,10 +1601,13 @@ def _maybe_daily_summary(settings: dict, active: list[Watch], state: dict, store
     ids = [w.id for w in active] + [c.id for c in combos]
     history = store.load_history(ids) if store.kind == "redis" else store.load_history()
     text = daily_summary_message(active, combos, state.get("watches", {}), history, store.load_latest(), now_dt)
+    note = library_update_note()
+    if note:
+        text += "\n\n" + esc(note)
     fresh = state.get("updated_at")
     if fresh and (now_dt - datetime.fromisoformat(fresh)).total_seconds() > 3 * 3600:
         text += f"\n<i>Prices last checked {datetime.fromisoformat(fresh):%-d %b, %H:%M}: Google has not been answering.</i>"
-    if send(text, dry_run, None, _buttons.get(text.split("\n<i>")[0])):
+    if send(text, dry_run, None, _buttons.get(text.split("\n\n🔧")[0].split("\n<i>")[0])):
         state["summary_sent_on"] = today
         report["summary_sent"] = True
 
@@ -1537,7 +1688,7 @@ def _search_windows(key: tuple, settings: dict) -> list[Option]:
         return []
     pairs = on_sale
     memo = _window_prices.setdefault(search_id(key), {})
-    priced, answered = {}, False
+    priced, answered, unanswered = {}, False, 0
     for d, r in pairs:
         hit = memo.get(f"{d}|{r}")
         if hit and time.time() - hit[1] < WINDOW_PRICE_HOURS * 3600:
@@ -1551,7 +1702,16 @@ def _search_windows(key: tuple, settings: dict) -> list[Option]:
             return []
         ok, price = _price_on(origin, destination, d, r, settings)
         if not ok:
-            return []  # Google is refusing: the run stops and backs off; prices so far are kept
+            # For dates more than ~8 months away Google's page often comes without
+            # flights (your browser loads them later), which looks like no answer.
+            # Do not treat that as Google refusing (that would pause every trip):
+            # after two such pages, stop for this run and show "no prices yet".
+            unanswered += 1
+            if unanswered >= 2 and not priced:
+                _answered_empty.add(key)
+                log("    Google's pages for these dates carry no prices yet (too far ahead); trying again later")
+                return []
+            continue
         answered = True
         memo[f"{d}|{r}"] = [price, time.time()]
         if price:

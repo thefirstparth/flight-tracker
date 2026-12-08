@@ -1,0 +1,11 @@
+# GitHub opens a ready-made update here the day a new version of the
+# flights library (or another requirement) is released. Free.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "09:00"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 2
