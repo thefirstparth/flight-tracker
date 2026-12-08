@@ -181,6 +181,9 @@ class Watch:
     # alerts of its own; the combined trip does, on its total.
     combo: str = ""
     leg: str = ""
+    # In a combined trip: only pick this flight when it is at least this much cheaper
+    # than the other choices (e.g. a backup destination). 0 = an equal choice.
+    only_if_cheaper_by: float = 0
 
     @property
     def flexible(self) -> bool:
@@ -333,11 +336,14 @@ def load_config(path: Path) -> tuple[dict, list[Watch]]:
                 if field_name.startswith("back") and not ret:
                     raise ConfigError(f"watch {name!r}: {field_name} needs a return date")
         combo, leg = str(w.get("combo") or ""), str(w.get("leg") or "")
+        margin = float(w.get("only_if_cheaper_by") or 0)
+        if margin and not combo:
+            raise ConfigError(f"watch {name!r}: only_if_cheaper_by is for watches in a combo")
         if combo and leg not in ("out", "back"):
             raise ConfigError(f"watch {name!r}: a combo watch needs leg = \"out\" or \"back\"")
         watches.append(Watch(wid, name, origin, destination, depart, ret, flights, target, trip,
                              until, trip_days, str(w.get("who") or ""), ret_until, quiet, every, **windows,
-                             combo=combo, leg=leg))
+                             combo=combo, leg=leg, only_if_cheaper_by=margin))
     combos = []
     for c in raw.get("combo", []):
         cname = str(c.get("name") or "")
@@ -374,7 +380,8 @@ def combo_best(combo: Combo, wstate: dict):
     def best(legs):
         priced = [(wstate[w.id]["last"], w) for w in legs
                   if (wstate.get(w.id) or {}).get("last") is not None and not wstate[w.id].get("misses")]
-        return min(priced, key=lambda x: x[0]) if priced else None
+        # a backup choice (only_if_cheaper_by) has to beat the others by that much
+        return min(priced, key=lambda x: (x[0] + x[1].only_if_cheaper_by, x[1].depart)) if priced else None
     out, back = best(combo.outs), best(combo.backs)
     if not out or not back:
         return None
@@ -736,8 +743,11 @@ def times_ok(watch: Watch, option: Option) -> bool:
 
 def time_rule(watch: Watch) -> str:
     """The watch's time windows in words, e.g. "lands 07:00-16:00"."""
+    def span(w):
+        return f"by {w[1]}" if w[0] == "00:00" else f"after {w[0]}" if w[1] in ("23:59", "24:00") else f"{w[0]}–{w[1]}"
+
     def part(prefix, dep, arr):
-        bits = ([f"leaves {dep[0]}–{dep[1]}"] if dep else []) + ([f"lands {arr[0]}–{arr[1]}"] if arr else [])
+        bits = ([f"leaves {span(dep)}"] if dep else []) + ([f"lands {span(arr)}"] if arr else [])
         return (prefix + ", ".join(bits)) if bits else ""
     if watch.ret:
         parts = [part("out: ", watch.out_depart, watch.out_arrive), part("back: ", watch.back_depart, watch.back_arrive)]
@@ -1057,7 +1067,7 @@ def daily_summary_message(active: list[Watch], combos: list, wstate: dict, histo
             _, out_w, back_w = best
             o, b = city_name(out_w.destination), city_name(back_w.origin)
             detail = f"{o} both ways" if o == b else f"to {o}, back from {b}"
-            detail += f" · {_day(min(w.depart for w in c.outs))} → {_day(max(w.depart for w in c.backs))}"
+            detail += f" · {_day(out_w.depart)} → {_day(back_w.depart)}"
         items.append((min(w.depart for w in c.outs), c.name, c.who, best[0] if best else None,
                       (best[0] - old) if best and old else None, "", detail))
     for w in active:

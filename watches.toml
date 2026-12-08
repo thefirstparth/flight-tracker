@@ -133,6 +133,7 @@ check_every_hours = 1
 name = "Bengaluru - Kanpur, IndiGo 6E 6035"
 combo = "Home"
 leg = "out"
+only_if_cheaper_by = 1500   # backup: only if clearly cheaper than Lucknow / Prayagraj
 who = "You & wife"
 trip = "Kanpur"
 from = "BLR"
@@ -164,6 +165,32 @@ out_arrive = "05:00-11:00"   # morning arrival (6E 1213 or TG 326 today)
 back_depart = "10:00-18:30"  # check out, lounge, fly (6E 1214 or IX 895 today)
 check_every_hours = 1
 
+# Or going a day later, Sat 23 Jan, landing by 15:30
+
+[[watch]]
+name = "Bengaluru - Lucknow on 23 Jan, cheapest direct landing by 15:30"
+combo = "Home"
+leg = "out"
+who = "You & wife"
+trip = "Lucknow"
+from = "BLR"
+to = "LKO"
+depart = "2027-01-23"
+out_arrive = "00:00-15:30"
+check_every_hours = 1
+
+[[watch]]
+name = "Bengaluru - Prayagraj on 23 Jan, cheapest direct landing by 15:30"
+combo = "Home"
+leg = "out"
+who = "You & wife"
+trip = "Prayagraj"
+from = "BLR"
+to = "IXD"
+depart = "2027-01-23"
+out_arrive = "00:00-15:30"
+check_every_hours = 1
+
 # Coming back on Tue 26 Jan (one way each)
 
 [[watch]]
@@ -189,9 +216,9 @@ to = "BLR"
 depart = "2027-01-26"
 check_every_hours = 1
 
-# Home for the long weekend: the cheapest way there (Kanpur, Lucknow or
-# Prayagraj on Fri 22 Jan) plus the cheapest way back (Lucknow or Prayagraj on
-# Tue 26 Jan), as separate one-way tickets. The dashboard shows one row with the
+# Home for the long weekend: the cheapest way there (Lucknow or Prayagraj on
+# Fri 22 or Sat 23 Jan; Kanpur only if clearly cheaper) plus the cheapest way
+# back (Lucknow or Prayagraj on Tue 26 Jan), as separate one-way tickets. The dashboard shows one row with the
 # total, and Telegram alerts are about that total (not each flight).
 [[combo]]
 name = "Home"

@@ -121,9 +121,13 @@ def collect(config: Path, store) -> dict:
                     "all": [{"price": o.price, "flights": list(o.flights), "legs": list(o.legs)} for o in fits[:10]],
                     "price": e["state"]["last"] if ok else None, "flights": e["state"].get("last_flights") or [],
                     "legs": cur.get("legs") or [], "link": e["link"], "rule": e["time_rule"],
+                    "margin": w.only_if_cheaper_by,
                     "checked_at": e["checked_at"]}
-        outs = sorted((option(w) for w in c.outs), key=lambda o: (o["price"] is None, o["price"] or 0))
-        backs = sorted((option(w) for w in c.backs), key=lambda o: (o["price"] is None, o["price"] or 0))
+        # same choice as the tracker: a backup (only_if_cheaper_by) must beat the others by that much
+        def rank(o):
+            return (o["price"] is None, (o["price"] or 0) + (o["margin"] or 0), o["date"])
+        outs = sorted((option(w) for w in c.outs), key=rank)
+        backs = sorted((option(w) for w in c.backs), key=rank)
         best_out, best_back = outs[0], backs[0]
         total = best_out["price"] + best_back["price"] if best_out["price"] and best_back["price"] else None
         points = _compress(sorted(by_watch.get(c.id, []), key=lambda r: r["checked_at"]))

@@ -296,6 +296,20 @@ class CheckLoop(unittest.TestCase):
         self.assertEqual(self.send.call_count, 1)
         self.assertIn("No new prices for 7 hours", self.send.call_args[0][0])
 
+    def test_backup_leg_needs_to_be_clearly_cheaper(self):
+        settings, watches = tracker.load_config(CONFIG)
+        c = settings["combos"][0]
+        price = {("BLR", "LKO", "2027-01-22"): 7000, ("BLR", "KNU", "2027-01-22"): 6000,
+                 ("BLR", "IXD", "2027-01-22"): 8000, ("BLR", "LKO", "2027-01-23"): 7600,
+                 ("BLR", "IXD", "2027-01-23"): 9000, ("LKO", "BLR", "2027-01-26"): 6000,
+                 ("IXD", "BLR", "2027-01-26"): 8000}
+        wstate = {w.id: {"last": price[(w.origin, w.destination, w.depart)], "misses": 0} for w in c.outs + c.backs}
+        total, out_w, _ = tracker.combo_best(c, wstate)
+        self.assertEqual((out_w.destination, total), ("LKO", 13000))  # Kanpur only Rs 1,000 cheaper: Lucknow wins
+        wstate[[w for w in c.outs if w.destination == "KNU"][0].id]["last"] = 5400
+        total, out_w, _ = tracker.combo_best(c, wstate)
+        self.assertEqual((out_w.destination, total), ("KNU", 11400))  # Rs 1,600 cheaper: Kanpur wins
+
     def test_not_on_sale_is_not_google_refusing(self):
         def not_on_sale(key, settings, needed, **kw):
             tracker._answered_empty.add(key)  # what a window search does when no dates are on sale
