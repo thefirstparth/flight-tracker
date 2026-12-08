@@ -302,19 +302,33 @@ class EmptyPage(unittest.TestCase):
 class BookNow(unittest.TestCase):
     from datetime import datetime as _dt
     NOW = _dt(2026, 12, 9, 12, 0, tzinfo=t.IST)
+    RECENT = [27000, 27200, 26500]
 
-    def test_lowest_in_14_days(self):
-        r = t.book_signal(26000, [27000, 27200, 26500], None, None, {}, self.NOW)
-        self.assertEqual(r, {"low14": 26500})
-        self.assertIsNone(t.book_signal(26300, [27000, 27200, 26500], None, None, {}, self.NOW))  # only Rs 200 lower
+    def sig(self, price, prev, st=None, usual=None, target=None, recent=None):
+        return t.book_signal(price, prev, self.RECENT if recent is None else recent, usual, target,
+                             {} if st is None else st, self.NOW)
+
+    def test_new_low_and_back_at_the_low(self):
+        self.assertIn("low14", self.sig(26400, 26900))
+        self.assertIn("low14", self.sig(26500, 27200))  # back at the earlier low
+        self.assertIsNone(self.sig(26600, 26900))  # lower than last check, but not a low
+
+    def test_sharp_drop(self):
+        self.assertIn("sharp", self.sig(25300, 27000, recent=[]))  # Rs 1,700 down
+        self.assertIn("sharp", self.sig(6500, 7100, recent=[]))  # 8.5% on a cheap fare
+        self.assertIsNone(self.sig(26600, 26900, recent=[]))
 
     def test_below_usual_and_target(self):
-        self.assertIn("below_usual", t.book_signal(25000, [], 26000, None, {}, self.NOW))
-        self.assertIn("target", t.book_signal(36900, [], None, 37000, {}, self.NOW))
+        self.assertIn("below_usual", self.sig(25000, 25100, usual=26000, recent=[]))
+        self.assertIn("target", self.sig(36900, 36950, target=37000, recent=[]))
 
-    def test_told_once_per_low(self):
-        st = {"book_price": 26000, "book_at": "2026-12-08T10:00:00+05:30"}
-        self.assertIsNone(t.book_signal(25900, [27000, 27200, 26500], 27000, None, st, self.NOW))  # same low
-        self.assertIsNotNone(t.book_signal(25600, [27000, 27200, 26500], 27000, None, st, self.NOW))  # lower again
-        old = {"book_price": 26000, "book_at": "2026-11-20T10:00:00+05:30"}  # over 14 days ago
-        self.assertIsNotNone(t.book_signal(25900, [27000, 27200, 26500], 27000, None, old, self.NOW))
+    def test_told_once_per_low_then_rearmed(self):
+        st = {}
+        self.assertIsNotNone(self.sig(26400, 26900, st=st))
+        st.update(book_price=26400, book_at="2026-12-09T10:00:00+05:30")
+        self.assertIsNone(self.sig(26390, 26500, st=st, recent=[26400, 27000, 26900]))  # same low
+        self.assertIsNone(self.sig(26200, 26390, st=st, recent=[26400, 27000, 26900]))  # only Rs 200 lower: no repeat
+        self.assertIsNotNone(self.sig(26050, 26390, st=st, recent=[26400, 27000, 26900]))  # Rs 350 lower: tell again
+        st2 = {"book_price": 26400, "book_at": "2026-12-09T10:00:00+05:30"}
+        self.sig(27100, 26400, st=st2)  # rose Rs 700
+        self.assertIsNotNone(self.sig(26400, 27100, st=st2, recent=[26400, 27000, 27100]))  # back at the low

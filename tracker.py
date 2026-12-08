@@ -942,7 +942,10 @@ def event_message(kind: str, info: dict, w: Watch, st: dict, option: Option | No
 
 
 BOOK_WINDOW_DAYS = 14
-BOOK_MIN_SAVING = 300  # a new low must beat the previous one by at least this much (rupees)
+BOOK_MIN_SAVING = 300  # after a BOOK NOW, tell again when the price goes at least this much lower
+BOOK_REARM_RUPEES = 500  # ... or when it rose this much and then came back down to a low
+BOOK_SHARP_RUPEES = 1500  # a sharp drop since the previous check: this many rupees ...
+BOOK_SHARP_PERCENT = 7  # ... or this percent, whichever is smaller
 PROBLEM_HOURS = 6  # no new prices for this long: one "tracker problem" alert that day
 
 
@@ -955,24 +958,33 @@ def _recent_prices(history: list[dict], wid: str, now: datetime, google: dict | 
     return out
 
 
-def book_signal(price: float, recent: list[float], usual_low: float | None, target: float | None,
-                st: dict, now: datetime) -> dict | None:
-    """Is this a price to book right away? Yes when it is the lowest in 14 days (by at
-    least BOOK_MIN_SAVING), below Google's usual range, or at/below your target, and
-    you have not already been told about this low (or a lower one) in the last 14 days."""
+def book_signal(price: float, prev: float | None, recent: list[float], usual_low: float | None,
+                target: float | None, st: dict, now: datetime) -> dict | None:
+    """Is this a price to book right away? Sensitive on purpose (an extra ping is
+    better than a missed low). Yes when any of:
+      - it is at or below the lowest price of the last 14 days, and lower than the previous check;
+      - it fell sharply since the previous check (Rs 1,500 or 7%, whichever is smaller);
+      - it is below Google's usual range for these dates;
+      - it is at or below your target.
+    Told once per low: again only if it goes lower, or after rising Rs 500+ and coming back."""
     reasons = {}
     low = min(recent) if len(recent) >= 3 else None
-    if low is not None and price <= low - BOOK_MIN_SAVING:
+    if low is not None and price <= low and (prev is None or price < prev):
         reasons["low14"] = low
+    if prev and prev - price >= min(BOOK_SHARP_RUPEES, prev * BOOK_SHARP_PERCENT / 100):
+        reasons["sharp"] = prev
     if usual_low and price < usual_low:
         reasons["below_usual"] = usual_low
     if target and price <= target:
         reasons["target"] = target
+    told, at = st.get("book_price"), st.get("book_at")
+    st["since_book_high"] = max(st.get("since_book_high") or 0, price)
     if not reasons:
         return None
-    told, at = st.get("book_price"), st.get("book_at")
-    if told and at and (now - datetime.fromisoformat(at)).days < BOOK_WINDOW_DAYS and price > told - BOOK_MIN_SAVING:
+    if told and at and (now - datetime.fromisoformat(at)).days < BOOK_WINDOW_DAYS \
+            and price > told - BOOK_MIN_SAVING and st["since_book_high"] < told + BOOK_REARM_RUPEES:
         return None  # already told about this low
+    st["since_book_high"] = price
     return reasons
 
 
@@ -983,7 +995,10 @@ def book_message(name: str, who: str, price: float, reasons: dict, lines: list[s
     if "target" in reasons:
         why.append(f"at or below your {inr(reasons['target'])} target")
     if "low14" in reasons:
-        why.append(f"lowest in {BOOK_WINDOW_DAYS} days (was {inr(reasons['low14'])})")
+        low = reasons["low14"]
+        why.append(f"lowest in {BOOK_WINDOW_DAYS} days" + (f" (was {inr(low)})" if low > price else " (back at the low)"))
+    if "sharp" in reasons:
+        why.append(f"down {inr(reasons['sharp'] - price)} since the last check")
     if "below_usual" in reasons:
         why.append(f"below Google's usual {inr(usual[0])}–{inr(usual[1])}" if usual else "below Google's usual range")
     text = "\n".join([f"🟢 <b>BOOK NOW · {esc(name)}</b>" + (f" · {esc(who)}" if who else ""),
@@ -1390,6 +1405,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
         option = pick(w, options)
         if option is None and w.search_key in incomplete:
             continue  # not reached before the time budget ran out
+        prev_price = (wstate.get(w.id) or {}).get("last") if not (wstate.get(w.id) or {}).get("misses") else None
         st, events = evaluate(wstate.get(w.id), option.price if option else None,
                               option.flights if option else None, w.target, settings, now)
         wstate[w.id] = st
@@ -1405,7 +1421,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             g = google.get(w.search_id) or (latest_before.get("google") or {}).get(w.search_id)
             cheapest_kind = not w.flights or any(f == ANY or "|" in f for f in w.flights)
             recent = _recent_prices(history, w.id, now_dt, g if cheapest_kind else None)
-            reasons = book_signal(option.price, recent, (g or {}).get("low"), w.target, st, now_dt)
+            reasons = book_signal(option.price, prev_price, recent, (g or {}).get("low"), w.target, st, now_dt)
             if reasons:
                 st.update(book_price=option.price, book_at=now)
                 events = [(k, i) for k, i in events if k != "target"]  # the BOOK NOW message says it
@@ -1442,6 +1458,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             continue
         total, out_w, back_w = best
         flights = tuple((wstate[out_w.id].get("last_flights") or []) + (wstate[back_w.id].get("last_flights") or []))
+        prev_total = (wstate.get(c.id) or {}).get("last")
         st, events = evaluate(wstate.get(c.id), total, flights, c.target, settings, now)
         wstate[c.id] = {**st, "out": out_w.id, "back": back_w.id}
         history_rows.append({"checked_at": now, "watch_id": c.id, "price": f"{total:.0f}",
@@ -1460,7 +1477,7 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
                 return out
             going, coming = daily(c.outs), daily(c.backs)
             totals = {"history": [[d, going[d] + coming[d]] for d in set(going) & set(coming)]}
-            reasons = book_signal(total, _recent_prices(history, c.id, now_dt, totals), None, c.target,
+            reasons = book_signal(total, prev_total, _recent_prices(history, c.id, now_dt, totals), None, c.target,
                                   wstate[c.id], now_dt)
             if reasons:
                 wstate[c.id].update(book_price=total, book_at=now)
