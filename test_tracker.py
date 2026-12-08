@@ -274,3 +274,18 @@ class TimeWindows(unittest.TestCase):
     def test_window_across_midnight(self):
         self.assertTrue(t._in_window("00:30", ("22:00", "02:00")))
         self.assertFalse(t._in_window("12:00", ("22:00", "02:00")))
+
+
+class EmptyPage(unittest.TestCase):
+    def test_all_empty_page_is_no_answer_not_no_flights(self):
+        client = mock.Mock()
+        with mock.patch("fli.search._tfs.fetch_payload", return_value=[None] * 24), \
+                mock.patch("fli.search._tfs.build_tfs", return_value="x"):
+            self.assertIsNone(t._shopping(client, mock.Mock(), {"currency": "INR"}))
+
+    def test_real_page_without_flights_is_an_answer(self):
+        page = [None] * 24
+        page[0], page[1] = ["search"], ["filters"]
+        with mock.patch("fli.search._tfs.fetch_payload", return_value=page), \
+                mock.patch("fli.search._tfs.build_tfs", return_value="x"):
+            self.assertEqual(t._shopping(mock.Mock(), mock.Mock(), {"currency": "INR"}), [])

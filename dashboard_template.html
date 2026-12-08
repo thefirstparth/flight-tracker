@@ -416,7 +416,7 @@ function pricePanel(w, which) {
     h("div", {class: "sub"}, `${w.return ? "Round trip" : "One way"}${w.depart_until ? " · cheapest of these dates" : ""}` +
       `${w.time_rule ? " · " + w.time_rule : ""}` +
       `${checked ? " · checked " + ago(t(checked)) : ""}`),
-    notOnSale(w) ? h("p", {class: "reason"}, "Not on sale yet: airlines open dates about 11 months ahead. The price appears here as soon as they do.")
+    notOnSale(w) ? h("p", {class: "reason"}, "Not on sale yet: Google shows no direct flights for these dates. Checked every few hours; the price appears here as soon as there is one.")
       : st.misses ? h("div", {class: "pill p-wait"}, "Not found on the last check") : null,
     a ? h("div", {class: "pill " + PILL[a.verdict]}, a.title) : null,
     a ? h("p", {class: "reason"}, a.summary) : null,

@@ -491,9 +491,12 @@ def _shopping(client, filters, locale: dict, key: tuple | None = None):
         return client._fetch_flights(filters, capture_session=True, **locale)
     url = page_url(build_tfs(filters), locale.get("currency"), locale.get("language"), locale.get("country"))
     inner = fetch_payload(client.client, url)  # the library retries an empty page twice itself
-    if not inner:
+    # When Google throttles, the page still loads but its data block is entirely
+    # empty: that is no answer, not "no flights". A real "no flights" page still
+    # carries its other parts (search details, filters).
+    if not inner or not any(part is not None for part in inner):
         global _last_response
-        _last_response = "search page without results (blocked, consent or bot-check page)"
+        _last_response = "search page with no data (Google throttling, consent or bot-check page)"
         return None
     rows = [item for i in (2, 3) if len(inner) > i and isinstance(inner[i], list) for item in inner[i][0]]
     flights = []
