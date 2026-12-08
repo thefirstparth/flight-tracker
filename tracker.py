@@ -1685,9 +1685,11 @@ def _price_on(origin: str, destination: str, depart: str, ret: str | None, setti
 # several): one page per date pair. Prices are remembered for a couple of hours
 # so a check that needs more pages than one run allows continues on the next run.
 WINDOW_PRICE_HOURS = 2
-# Airlines sell about 11 months ahead, and Google answers dates further out with
-# the same empty page it uses when it refuses: such dates are not searched at all.
-BOOKING_HORIZON_DAYS = 330
+# Google's search page only carries flights for dates up to about 8 months ahead
+# (seen: yes at 244 days, no at 319); further out your browser loads them later,
+# which the tracker cannot do. Loading those empty ~2 MB pages only gets the
+# tracker throttled, so such dates are not searched until they come within range.
+BOOKING_HORIZON_DAYS = 240
 _window_prices: dict[str, dict[str, list]] = {}  # search id -> "depart|return" -> [price or None, unix time]
 _unfinished: set[tuple] = set()  # window searches cut short by the run's time budget
 _answered_empty: set[tuple] = set()  # window searches where Google answered: nothing on sale
@@ -1711,7 +1713,7 @@ def _search_windows(key: tuple, settings: dict) -> list[Option]:
     if not on_sale:
         _answered_empty.add(key)
         opens = min(date.fromisoformat(r) for _, r in pairs) - timedelta(days=BOOKING_HORIZON_DAYS)
-        log(f"    not on sale yet: searched from about {opens:%-d %b %Y}")
+        log(f"    too far ahead for Google's page: searched from about {opens:%-d %b %Y}")
         return []
     pairs = on_sale
     memo = _window_prices.setdefault(search_id(key), {})
