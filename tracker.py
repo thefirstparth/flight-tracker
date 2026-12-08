@@ -1832,7 +1832,35 @@ def refresh_insights(active: list[Watch], settings: dict, store, now_dt: datetim
     return current
 
 
+def probe(origin: str, destination: str, depart: str, ret: str | None = None) -> None:
+    """Print what Google's search page carries for one search: which data parts are
+    filled, how many flight rows, and the cheapest direct prices."""
+    _tune_library()
+    from fli.core.builders import build_flight_segments
+    from fli.models import Airport, FlightSearchFilters, MaxStops, PassengerInfo, SortBy
+    from fli.search import SearchFlights
+    from fli.search._tfs import build_tfs, extract_payload, page_url
+    segs, trip_type = build_flight_segments(Airport[origin], Airport[destination], depart, ret)
+    f = FlightSearchFilters(trip_type=trip_type, passenger_info=PassengerInfo(adults=1), flight_segments=segs,
+                            stops=MaxStops.NON_STOP, sort_by=SortBy.CHEAPEST)
+    client = SearchFlights()
+    resp = client.client.get(page_url(build_tfs(f), "INR", "en", "IN"), impersonate="chrome", allow_redirects=True)
+    p = extract_payload(resp.text) or []
+    filled = [i for i, x in enumerate(p) if x is not None]
+    rows = _shopping(client, f, dict(currency="INR", country="IN", language="en"))
+    label = f"{origin}->{destination} {depart}" + (f" return {ret}" if ret else "")
+    print(f"{label}: HTTP {resp.status_code}, {len(resp.text)} bytes, data parts {filled[:10]}, "
+          f"rows {'refused' if rows is None else len(rows)}" +
+          (f", cheapest {inr(min(r.price for r in rows if r.price))}" if rows else ""))
+
+
 def run(args) -> int:
+    if args.probe:
+        for spec in args.probe:
+            parts = spec.split(",")
+            probe(*parts)
+            time.sleep(3)
+        return 0
     if args.test_notify:
         load_config(Path(args.config))
         ok = send("✈️ Test message from your flight tracker. Price alerts will arrive here.", False)
@@ -1891,6 +1919,8 @@ def main(argv=None) -> int:
     parser.add_argument("--force", action="store_true", help="check every watch, even if checked recently")
     parser.add_argument("--dry-run", action="store_true", help="print only; send and save nothing")
     parser.add_argument("--test-notify", action="store_true", help="send a test message and exit")
+    parser.add_argument("--probe", nargs="+", metavar="X",
+                        help="show what Google's page returns for FROM TO DATE [RETURN] (diagnosis; saves and sends nothing)")
     args = parser.parse_args(argv)
     try:
         return run(args)

@@ -24,6 +24,10 @@ on:
         description: "Test only: one round-trip search with this version of the flights library (e.g. 0.11.1)"
         type: string
         default: ""
+      probe_search:
+        description: "Test only: searches to diagnose, e.g. BLR,IXD,2027-10-24 IXD,BLR,2027-10-31"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -72,6 +76,12 @@ jobs:
               print(" / ".join(f"{l.airline.name} {l.flight_number}" for p in parts for l in p.legs), parts[-1].price)
           PY
 
+      - name: Diagnose searches (nothing saved or sent)
+        if: ${{ inputs.probe_search != '' }}
+        env:
+          SEARCHES: ${{ inputs.probe_search }}
+        run: python tracker.py --probe $SEARCHES
+
       - name: Test search (nothing saved or sent)
         if: ${{ inputs.test }}
         env:
@@ -97,7 +107,7 @@ jobs:
           PY
 
       - name: Check prices
-        if: ${{ !inputs.test && inputs.probe == '' }}
+        if: ${{ !inputs.test && inputs.probe == '' && inputs.probe_search == '' }}
         env:
           CHECKER: github
           KV_REST_API_URL: ${{ secrets.KV_REST_API_URL }}
