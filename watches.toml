@@ -224,3 +224,46 @@ check_every_hours = 1
 name = "Home"
 who = "You & wife"
 
+# Ranchi for your wife: the cheapest way there (Sat 16 Jan landing by 16:00, or
+# Sun 17 Jan landing by 14:00) plus the cheapest way back (Tue 26 Jan), direct
+# only (IndiGo and Air India Express fly it). One-way tickets, one total.
+
+[[watch]]
+name = "Bengaluru - Ranchi on 16 Jan, cheapest direct landing by 16:00"
+combo = "Ranchi"
+leg = "out"
+who = "Wife"
+trip = "Ranchi"
+from = "BLR"
+to = "IXR"
+depart = "2027-01-16"
+out_arrive = "00:00-16:00"
+check_every_hours = 1
+
+[[watch]]
+name = "Bengaluru - Ranchi on 17 Jan, cheapest direct landing by 14:00"
+combo = "Ranchi"
+leg = "out"
+who = "Wife"
+trip = "Ranchi"
+from = "BLR"
+to = "IXR"
+depart = "2027-01-17"
+out_arrive = "00:00-14:00"
+check_every_hours = 1
+
+[[watch]]
+name = "Ranchi - Bengaluru on 26 Jan, cheapest direct"
+combo = "Ranchi"
+leg = "back"
+who = "Wife"
+trip = "Ranchi"
+from = "IXR"
+to = "BLR"
+depart = "2027-01-26"
+check_every_hours = 1
+
+[[combo]]
+name = "Ranchi"
+who = "Wife"
+

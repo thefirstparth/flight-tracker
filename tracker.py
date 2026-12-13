@@ -867,7 +867,7 @@ def describe_flights(flights, times) -> str:
 
 CITY_NAMES = {"SIN": "Singapore", "HKT": "Phuket", "BKK": "Bangkok", "BLR": "Bengaluru", "DEL": "Delhi",
               "BOM": "Mumbai", "MAA": "Chennai", "HYD": "Hyderabad", "CCU": "Kolkata", "LKO": "Lucknow",
-              "KNU": "Kanpur", "IXD": "Prayagraj", "VNS": "Varanasi", "GOI": "Goa", "GOX": "Goa",
+              "KNU": "Kanpur", "IXD": "Prayagraj", "IXR": "Ranchi", "VNS": "Varanasi", "GOI": "Goa", "GOX": "Goa",
               "DXB": "Dubai", "KUL": "Kuala Lumpur", "DPS": "Bali"}
 
 # Tap buttons for a message, by its text (Telegram inline keyboard: rows of (label, url)).
