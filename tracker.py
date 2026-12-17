@@ -184,6 +184,9 @@ class Watch:
     # In a combined trip: only pick this flight when it is at least this much cheaper
     # than the other choices (e.g. a backup destination). 0 = an equal choice.
     only_if_cheaper_by: float = 0
+    # Urgent watch: searched first in every run, and a Telegram message on every
+    # price change of CHANGE_ALERT_RUPEES or more (up or down).
+    priority: bool = False
 
     @property
     def flexible(self) -> bool:
@@ -343,7 +346,7 @@ def load_config(path: Path) -> tuple[dict, list[Watch]]:
             raise ConfigError(f"watch {name!r}: a combo watch needs leg = \"out\" or \"back\"")
         watches.append(Watch(wid, name, origin, destination, depart, ret, flights, target, trip,
                              until, trip_days, str(w.get("who") or ""), ret_until, quiet, every, **windows,
-                             combo=combo, leg=leg, only_if_cheaper_by=margin))
+                             combo=combo, leg=leg, only_if_cheaper_by=margin, priority=bool(w.get("priority"))))
     combos = []
     for c in raw.get("combo", []):
         cname = str(c.get("name") or "")
@@ -951,6 +954,7 @@ def event_message(kind: str, info: dict, w: Watch, st: dict, option: Option | No
     return text
 
 
+CHANGE_ALERT_RUPEES = 100  # priority watches: tell me about every move this big
 BOOK_WINDOW_DAYS = 14
 BOOK_MIN_SAVING = 300  # after a BOOK NOW, tell again when the price goes at least this much lower
 BOOK_REARM_RUPEES = 500  # ... or when it rose this much and then came back down to a low
@@ -1309,7 +1313,8 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
                            if k in {search_id(k2) for k2 in needed}})
     _unfinished.clear()
     _answered_empty.clear()
-    due.sort(key=lambda k: (searches.get(search_id(k)) or {}).get("checked_at", ""))  # oldest first
+    urgent = {w.search_key for w in active if w.priority}
+    due.sort(key=lambda k: (k not in urgent, (searches.get(search_id(k)) or {}).get("checked_at", "")))  # urgent, then oldest
 
     results: dict[tuple, list[Option] | None] = {}
     incomplete: set[tuple] = set()
@@ -1444,6 +1449,14 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
                     log(f"    (no BOOK NOW alert: " + (f"goes to combo {w.combo!r})" if w.combo else f"quiet until {w.quiet_until})"))
                 else:
                     messages.append("book:" + text)
+        if w.priority and option and prev_price and abs(option.price - prev_price) >= CHANGE_ALERT_RUPEES \
+                and not any(m.startswith("book:🟢") and display_name(w) in m for m in messages):
+            diff = option.price - prev_price
+            text = "\n".join([f"🔔 <b>{esc(display_name(w))}</b>" + (f" · {esc(w.who)}" if w.who else ""),
+                              f"<b>{inr(option.price)}</b>  {'↓' if diff < 0 else '↑'} {inr(abs(diff))} since the last check "
+                              f"({inr(prev_price)})", esc(dates_text(w)), esc(legs_text(option))])
+            _buttons[text] = _card_buttons(w.id, [("Book", google_link(w, option))])
+            messages.append("book:" + text)
         for kind, info in events:
             event_rows.append({
                 "checked_at": now, "watch_id": w.id, "kind": kind,
@@ -1555,8 +1568,8 @@ def check(config: Path, store, *, summary: bool = False, force: bool = False, dr
             dashboard_path = build_dashboard_safely(Path(config), store, dashboard_out)
 
     attach = dashboard_path if (first_run or summary) and settings["send_dashboard"] else None
-    loud = [m for m in messages if m.startswith("🟢")]  # BOOK NOW: each its own message
-    rest = [m for m in messages if not m.startswith("🟢")]
+    loud = [m for m in messages if m.startswith(("🟢", "🔔"))]  # BOOK NOW and urgent moves: each its own message
+    rest = [m for m in messages if not m.startswith(("🟢", "🔔"))]
     for text in loud:
         if not send(text, dry_run, None, _buttons.get(text)):
             report["exit_code"] = report["exit_code"] or 1

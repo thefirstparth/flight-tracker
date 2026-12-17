@@ -310,6 +310,25 @@ class CheckLoop(unittest.TestCase):
         total, out_w, _ = tracker.combo_best(c, wstate)
         self.assertEqual((out_w.destination, total), ("KNU", 11400))  # Rs 1,600 cheaper: Kanpur wins
 
+    def test_urgent_watch_every_move(self):
+        price = {"v": 33475}
+
+        def opts(key, settings, needed, **kw):
+            if key == ("BLR", "BKK", "2027-01-26", "2027-01-31"):
+                return [tracker.Option(price["v"], ("IX 896", "6E 1214"), ("t", "t"))]
+            return fake_options(key, settings, needed)
+        with mock.patch.dict(tracker.DEFAULT_SETTINGS, {"alerts": ["book", "problem"]}), \
+                mock.patch.object(tracker, "fetch_options", side_effect=opts):
+            tracker.check(CONFIG, self.store, force=True)
+            self.send.reset_mock()
+            price["v"] = 33950  # up Rs 475
+            tracker.check(CONFIG, self.store, force=True)
+            price["v"] = 34000  # up only Rs 50: quiet
+            tracker.check(CONFIG, self.store, force=True)
+        moves = [c[0][0] for c in self.send.call_args_list if c[0][0].startswith("🔔")]
+        self.assertEqual(len(moves), 1)
+        self.assertIn("↑ ₹475", moves[0])
+
     def test_not_on_sale_is_not_google_refusing(self):
         def not_on_sale(key, settings, needed, **kw):
             tracker._answered_empty.add(key)  # what a window search does when no dates are on sale
@@ -354,9 +373,12 @@ class CheckLoop(unittest.TestCase):
                 mock.patch.object(tracker, "out_of_time", side_effect=lambda: budget["used_up"]):
             tracker.check(CONFIG, self.store)
         state = self.store.load_state()
-        exact = "bengaluru-singapore-indigo-6e-1457-6e-1458"
-        self.assertNotIn(exact, state["watches"])  # not marked as a miss
-        self.assertFalse(state["searches"]["BLR|SIN|2027-03-02|2027-03-07"]["ok"])  # retried next run
+        cut = [sid for sid, info in state["searches"].items() if not info["ok"]]
+        self.assertEqual(len(cut), 1)  # the search the budget ran out in: retried next run
+        _, watches = tracker.load_config(CONFIG)
+        for w in watches:
+            if w.search_id == cut[0] and w.flights and all(f != tracker.ANY and "|" not in f for f in w.flights):
+                self.assertNotIn(w.id, state["watches"])  # exact flights not reached: not marked as a miss
 
     def test_default_alerts_are_price_changes_only(self):
         with mock.patch.dict(tracker.DEFAULT_SETTINGS, {"alerts": ["drop", "rise", "target"]}):

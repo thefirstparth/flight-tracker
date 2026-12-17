@@ -267,3 +267,18 @@ check_every_hours = 1
 name = "Ranchi"
 who = "Wife"
 
+# URGENT, booking today: Bangkok Tue 26 Jan -> Sun 31 Jan 2027, exactly
+# Air India Express IX 896 out (09:45) and IndiGo 6E 1214 back (10:50).
+# Searched first in every run; a Telegram message on every move of Rs 100+.
+[[watch]]
+name = "Bengaluru - Bangkok 26-31 Jan, IX 896 / 6E 1214"
+who = "You"
+trip = "Bangkok"
+from = "BLR"
+to = "BKK"
+depart = "2027-01-26"
+return = "2027-01-31"
+flights = ["IX 896", "6E 1214"]
+priority = true
+check_every_hours = 0.5
+

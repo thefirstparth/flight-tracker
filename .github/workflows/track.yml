@@ -13,7 +13,7 @@ name: Check flight prices
 
 on:
   schedule:
-    - cron: "7,37 * * * *"   # every 30 minutes (GitHub often starts it a few minutes late)
+    - cron: "*/10 * * * *"   # every 10 minutes (GitHub often starts it a few minutes late)
   workflow_dispatch:
     inputs:
       test:
