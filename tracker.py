@@ -2047,7 +2047,14 @@ def probe(origin: str, destination: str, depart: str, ret: str | None = None) ->
                             stops=MaxStops.NON_STOP, sort_by=SortBy.CHEAPEST)
     client = SearchFlights()
     resp = client.client.get(page_url(build_tfs(f), "INR", "en", "IN"), impersonate="chrome", allow_redirects=True)
-    p = extract_payload(resp.text) or []
+    html = resp.text
+    title = re.search(r"<title>(.*?)</title>", html, re.S)
+    print(f"  final URL: {str(getattr(resp, 'url', ''))[:120]}")
+    print(f"  title: {(title.group(1).strip() if title else '-')[:100]!r}; data blocks: "
+          f"{re.findall(r'AF_initDataCallback[(][{]key: .(ds:[0-9]+)', html)}; signs: " +
+          ", ".join(f"{k}={html.count(k)}" for k in ("unusual traffic", "/sorry/", "consent.google", "Before you continue",
+                                                       "captcha", "Verifying", "ErrorResponse", "ds:1")))
+    p = extract_payload(html) or []
     filled = [i for i, x in enumerate(p) if x is not None]
     rows = _shopping(client, f, dict(currency="INR", country="IN", language="en"))
     label = f"{origin}->{destination} {depart}" + (f" return {ret}" if ret else "")
