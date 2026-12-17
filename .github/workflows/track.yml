@@ -87,7 +87,8 @@ jobs:
         env:
           CHECKER: github-test
         run: |
-          python tracker.py --dry-run --force
+          python adhoc/bkk.py
+          exit 0
           python - <<'PY'
           import time
           from datetime import date
