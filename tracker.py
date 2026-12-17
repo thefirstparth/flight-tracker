@@ -2046,7 +2046,11 @@ def probe(origin: str, destination: str, depart: str, ret: str | None = None) ->
     f = FlightSearchFilters(trip_type=trip_type, passenger_info=PassengerInfo(adults=1), flight_segments=segs,
                             stops=MaxStops.NON_STOP, sort_by=SortBy.CHEAPEST)
     client = SearchFlights()
-    resp = client.client.get(page_url(build_tfs(f), "INR", "en", "IN"), impersonate="chrome", allow_redirects=True)
+    url = page_url(build_tfs(f), "INR", "en", "IN")
+    if os.environ.get("PROBE_SEARCH_PATH"):
+        url = url.replace("/travel/flights?", "/travel/flights/search?")
+    print(f"  url: {url[:90]}")
+    resp = client.client.get(url, impersonate="chrome", allow_redirects=True)
     html = resp.text
     title = re.search(r"<title>(.*?)</title>", html, re.S)
     print(f"  final URL: {str(getattr(resp, 'url', ''))[:120]}")

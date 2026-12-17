@@ -83,6 +83,24 @@ jobs:
           PROBE_DUMP: probe-dump
         run: python tracker.py --probe $SEARCHES
 
+      - name: Diagnose with /search addresses and a real browser
+        if: ${{ inputs.probe_search != '' }}
+        env:
+          SEARCHES: ${{ inputs.probe_search }}
+          PROBE_SEARCH_PATH: "1"
+        run: |
+          python tracker.py --probe $SEARCHES
+          URL=$(python -c "
+          from fli.core.builders import build_flight_segments
+          from fli.models import Airport, FlightSearchFilters, MaxStops, PassengerInfo, SortBy
+          from fli.search._tfs import build_tfs, page_url
+          segs, tt = build_flight_segments(Airport['BLR'], Airport['LKO'], '2027-01-22', None)
+          f = FlightSearchFilters(trip_type=tt, passenger_info=PassengerInfo(adults=1), flight_segments=segs, stops=MaxStops.NON_STOP, sort_by=SortBy.CHEAPEST)
+          print(page_url(build_tfs(f), 'INR', 'en', 'IN').replace('/travel/flights?', '/travel/flights/search?'))")
+          npm init -y >/dev/null && npm install -s playwright@1.49.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null 2>&1
+          node adhoc/browser_probe.js "$URL" || true
+          node adhoc/browser_probe.js "${URL/\/search?/?}" || true
+
       - name: Keep the page data for diagnosis
         if: ${{ inputs.probe_search != '' }}
         uses: actions/upload-artifact@v4
