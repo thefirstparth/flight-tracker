@@ -22,20 +22,4 @@ if g:
         print(f"   last {len(hist)} days: low {t.inr(min(hist))}, high {t.inr(max(hist))}, median {t.inr(statistics.median(hist))}")
         for d, p in g["history"][-21::3]:
             print(f"   {d}  {t.inr(p)}")
-print("\n== Same Tue-Sun trip, other weeks (cheapest direct round trip, any airline)")
-d = date(2026, 12, 22)
-while d <= date(2027, 2, 23):
-    ok, p = t._price_on("BLR", "BKK", d.isoformat(), (d + timedelta(days=5)).isoformat(), s)
-    print(f"   {d:%a %d %b} -> {(d + timedelta(days=5)):%a %d %b}: {t.inr(p) if p else ('no answer' if not ok else 'none')}"
-          + ("   <== yours" if d == date(2027, 1, 26) else ""))
-    time.sleep(3)
-    d += timedelta(days=7)
-print("\n== A day earlier or later (cheapest direct round trip)")
-for dd in (25, 26, 27):
-    for rr in (30, 31, 32):
-        dep, ret = date(2027, 1, dd), date(2027, 1, 1) + timedelta(days=rr - 1)
-        if (dd, rr) == (26, 31):
-            continue
-        ok, p = t._price_on("BLR", "BKK", dep.isoformat(), ret.isoformat(), s)
-        print(f"   {dep:%a %d %b} -> {ret:%a %d %b}: {t.inr(p) if p else ('no answer' if not ok else 'none')}")
-        time.sleep(3)
+print("\n(quick check: exact dates only)")
