@@ -80,7 +80,16 @@ jobs:
         if: ${{ inputs.probe_search != '' }}
         env:
           SEARCHES: ${{ inputs.probe_search }}
+          PROBE_DUMP: probe-dump
         run: python tracker.py --probe $SEARCHES
+
+      - name: Keep the page data for diagnosis
+        if: ${{ inputs.probe_search != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-dump
+          path: probe-dump
+          retention-days: 3
 
       - name: Test search (nothing saved or sent)
         if: ${{ inputs.test }}

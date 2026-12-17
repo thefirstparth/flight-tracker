@@ -2054,6 +2054,15 @@ def probe(origin: str, destination: str, depart: str, ret: str | None = None) ->
           f"{re.findall(r'AF_initDataCallback[(][{]key: .(ds:[0-9]+)', html)}; signs: " +
           ", ".join(f"{k}={html.count(k)}" for k in ("unusual traffic", "/sorry/", "consent.google", "Before you continue",
                                                        "captcha", "Verifying", "ErrorResponse", "ds:1")))
+    import os as _os
+    for m in re.finditer(r"AF_initDataCallback[(][{]key: '(ds:[0-9]+)'.*?data:(.*?), sideChannel", html, re.S):
+        blob = m.group(2)
+        print(f"  {m.group(1)}: {len(blob)} chars; IATA {origin}={blob.count(chr(34) + origin + chr(34))} "
+              f"{destination}={blob.count(chr(34) + destination + chr(34))}; 6E={blob.count(chr(34) + '6E' + chr(34))} "
+              f"IX={blob.count(chr(34) + 'IX' + chr(34))}; start {blob[:160]!r}")
+        if _os.environ.get("PROBE_DUMP"):
+            Path(_os.environ["PROBE_DUMP"]).mkdir(exist_ok=True)
+            (Path(_os.environ["PROBE_DUMP"]) / f"{origin}-{destination}-{m.group(1)}.json").write_text(blob)
     p = extract_payload(html) or []
     filled = [i for i, x in enumerate(p) if x is not None]
     rows = _shopping(client, f, dict(currency="INR", country="IN", language="en"))
